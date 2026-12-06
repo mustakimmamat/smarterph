@@ -109,7 +109,7 @@ npm test                 # 152 backend tests (all 6 phases) in the GAS emulator
 ```
 
 ```bash
-npm run ui-test          # starts the dev server with demo data and runs a 72-check browser smoke test + screenshots
+npm run ui-test          # starts the dev server with demo data and runs an 80-check browser smoke test + screenshots
 ```
 
 ```bash

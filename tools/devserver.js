@@ -7,6 +7,10 @@
  *   node tools/devserver.js [--port 8080] [--demo] [--fake-ai]
  *     --demo     seeds a DEMONSTRATION school (clearly fictitious data) for UI testing
  *     --fake-ai  answers Gemini calls with canned responses (to exercise the AI UI offline)
+ *
+ *   /       the app served directly
+ *   /frame  the app inside a sandboxed, cross-origin iframe – the way Apps Script serves a web app
+ *           (outer page on localhost, app on 127.0.0.1, same sandbox flags as HtmlService)
  */
 'use strict';
 const http = require('http');
@@ -46,12 +50,19 @@ const SHIM = `<script>
 </script>`;
 
 const server = http.createServer((req, res) => {
-  if (req.method === 'GET' && (req.url === '/' || req.url.startsWith('/?'))) {
+  if (req.method === 'GET' && (req.url === '/frame' || req.url.startsWith('/frame?'))) {
+    const host = (req.headers.host || '').startsWith('127.0.0.1') ? 'localhost' : '127.0.0.1';
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(`<!DOCTYPE html><html><head><title>GAS frame simulation</title><style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%;display:block}</style></head>
+<body><iframe id="sandboxFrame" src="http://${host}:${PORT}/app"
+ sandbox="allow-downloads allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts allow-top-navigation-by-user-activation"></iframe></body></html>`);
+  }
+  if (req.method === 'GET' && (req.url === '/' || req.url.startsWith('/?') || req.url === '/app' || req.url.startsWith('/app?'))) {
     let page = render('frontend/index')
       .replace('https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js', '/vendor/chart.js')
       .replace('https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js', '/vendor/lucide.js')
       .replace(/<link[^>]+fonts\.googleapis[^>]+>/g, '')
-      .replace('<base target="_top">', '<base target="_top">' + SHIM);
+      .replace('<head>', '<head>' + SHIM);
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(page);
   }

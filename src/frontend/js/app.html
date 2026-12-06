@@ -434,6 +434,15 @@ const App = (() => {
 
   async function start() {
     window.addEventListener('hashchange', route);
+    // Apps Script serves the page inside a sandboxed iframe. In-app links ("#/view") must change the
+    // iframe's own hash; never let the browser navigate the top window (that shows a blank page).
+    document.addEventListener('click', (e) => {
+      const a = e.target.closest && e.target.closest('a[href^="#"]');
+      if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      const h = a.getAttribute('href');
+      if (h && h !== '#' && location.hash !== h) location.hash = h; else if (h === location.hash) route();
+    });
     const saved = sessionStorage.getItem('erph_token');
     if (saved) {
       state.token = saved;

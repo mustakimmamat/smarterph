@@ -152,6 +152,40 @@ async function visit(page, errors, route, label) {
       }
     }
 
+    /* ---------- Apps Script iframe: navigation must stay inside the sandboxed frame ---------- */
+    console.log('\n[iframe] navigation inside a cross-origin sandboxed frame (as served by Apps Script)');
+    {
+      const fp = await ctx.newPage();
+      const ferr = [];
+      fp.on('pageerror', (e) => ferr.push(e.message));
+      await fp.goto(BASE + 'frame');
+      const f = fp.frameLocator('#sandboxFrame');
+      await f.locator('#li-email').fill(ACCOUNTS.kp); await f.locator('#li-pass').fill('Demo1234');
+      await f.locator('#form-login button[type=submit]').click();
+      await f.locator('#nav a').first().waitFor({ timeout: 15000 });
+      const check = async (label, act, expectTitle) => {
+        await act(); await fp.waitForTimeout(1200);
+        const inFrame = !!(await fp.$('#sandboxFrame')) && /\/frame$/.test(fp.url());
+        const title = inFrame ? await f.locator('#page-title').textContent().catch(() => '') : '';
+        const len = inFrame ? (await f.locator('#view').innerText().catch(() => '')).length : 0;
+        if (!inFrame) fail(label, 'top window navigated away from the app: ' + fp.url());
+        else if (expectTitle && title !== expectTitle) fail(label, `page title "${title}", expected "${expectTitle}"`);
+        else if (len < 20) fail(label, 'blank page');
+        else ok(label);
+        return inFrame;
+      };
+      const navs = [['Semakan RPH', 'Semakan RPH'], ['Pemantauan Guru', 'Pemantauan Guru'], ['Laporan & Analitik', 'Laporan & Analitik']];
+      let alive = true;
+      for (const [link, title] of navs) if (alive) alive = await check('sidebar link: ' + link, () => f.locator('#nav a', { hasText: link }).click(), title);
+      if (alive) alive = await check('portal tab: Guru', () => f.locator('[data-portal="TEACHER"]').click(), 'Papan Pemuka Guru');
+      if (alive) alive = await check('sidebar link: Jadual Waktu', () => f.locator('#nav a', { hasText: 'Jadual Waktu' }).click(), 'Jadual Waktu');
+      if (alive) alive = await check('in-page tab: Senarai Sesi', () => f.locator('.tabs [data-t="list"]').click(), 'Jadual Waktu');
+      if (alive) alive = await check('in-page link to another page', async () => { await f.locator('#nav a', { hasText: 'Takwim Sekolah' }).click(); }, 'Takwim Sekolah');
+      if (alive) alive = await check('portal tab: Pengurusan', () => f.locator('[data-portal="MANAGEMENT"]').click(), 'Papan Pemuka Pengurusan');
+      if (ferr.length) fail('iframe page errors', ferr.join(' | '));
+      await fp.close();
+    }
+
     /* ---------- responsive screenshots ---------- */
     console.log('\n[responsive] screenshots');
     const sizes = { desktop: { width: 1440, height: 900 }, tablet: { width: 820, height: 1180 }, mobile: { width: 390, height: 844 } };

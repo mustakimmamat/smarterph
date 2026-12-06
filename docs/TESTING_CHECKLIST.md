@@ -36,12 +36,13 @@ These run the **real** `src/*.js` code inside a Google Apps Script emulator (`te
 | Phase 6 · Backup & recovery | 3 | Confirmation, safety backup, protected tables never restored |
 | Phase 6 · Security hardening | 6 | Unknown actions, privilege escalation attempts, generic server errors |
 
-### A2. Browser UI smoke test: `npm run ui-test` (72 checks)
+### A2. Browser UI smoke test: `npm run ui-test` (80 checks)
 
 This starts the local dev server with a **demo** dataset and simulated AI, then uses Playwright and Chromium to check the following:
 
 - Logs in as a teacher, a Ketua Panitia, a PK and the Super Admin, and opens **every page** each role can see (46 pages). It fails on any JavaScript error, console error, in-app error state or empty page.
 - **Workflow**: the teacher opens an RPH, generates content with AI, applies it and submits. The Ketua Panitia then opens the review queue and approves it.
+- **Apps Script frame**: the app is loaded inside a cross-origin sandboxed iframe, exactly as Apps Script serves it, and sidebar links, portal tabs and in-page tabs are clicked. It fails if any click navigates the browser away from the app (the cause of blank pages in a live deployment).
 - **Responsive**: 6 key pages at desktop 1440, tablet 820 and mobile 390 widths. It fails on horizontal page overflow. Screenshots are saved to `tests/screenshots/`.
 
 ### A3. What automated tests do **not** prove
