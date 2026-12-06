@@ -57,7 +57,7 @@ const Auth = {
 
   async logout() {
     try { await App.api('auth.logout', {}, { noRedirect: true, noRetry: true }); } catch (e) { /* ignore */ }
-    App.state.token = null; sessionStorage.removeItem('erph_token');
+    App.state.token = null; Store.remove('erph_token');
     history.replaceState(null, '', '#/');
     Auth.info = Auth.info || {};
     Auth.showLogin('login');

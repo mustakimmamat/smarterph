@@ -229,6 +229,19 @@ const UI = {
   debounce(fn, ms = 400) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 };
 
+/* ---------- safe session storage ----------
+ * Apps Script serves the app in a third-party iframe; with strict cookie policies the browser throws
+ * on any sessionStorage access. Fall back to memory (user just logs in again after a reload). */
+const Store = (() => {
+  const mem = {};
+  const ss = () => { try { const s = window.sessionStorage; s.getItem('__t'); return s; } catch (e) { return null; } };
+  return {
+    get(k) { const s = ss(); try { return s ? s.getItem(k) : (mem[k] ?? null); } catch (e) { return mem[k] ?? null; } },
+    set(k, v) { mem[k] = v; const s = ss(); try { if (s) s.setItem(k, v); } catch (e) { /* memory only */ } },
+    remove(k) { delete mem[k]; const s = ss(); try { if (s) s.removeItem(k); } catch (e) { /* ignore */ } }
+  };
+})();
+
 /* ---------- App: state, API, router, layout ---------- */
 const App = (() => {
   const state = { token: null, user: null, perms: [], settings: {}, portal: null, unread: 0, master: null, logo: '' };
@@ -252,7 +265,7 @@ const App = (() => {
         })
         .withFailureHandler((err) => {
           if (n < 1 && !opts.noRetry) return setTimeout(() => attempt(n + 1).then(resolve, reject), 800);
-          reject({ code: 'NETWORK', message: 'Sambungan ke pelayan gagal. Semak internet anda dan cuba lagi.', detail: String(err && err.message || err) });
+          const detail = String(err && err.message || err || ''); reject({ code: 'NETWORK', message: 'Sambungan ke pelayan gagal. Semak internet anda dan cuba lagi.' + (detail ? ' (Butiran: ' + detail + ')' : ''), detail });
         })
         .api(req);
     });
@@ -261,7 +274,7 @@ const App = (() => {
 
   function sessionExpired(msg) {
     if (!state.token) return;
-    state.token = null; sessionStorage.removeItem('erph_token');
+    state.token = null; Store.remove('erph_token');
     UI.toast(msg || 'Sesi tamat. Sila log masuk semula.', 'warning');
     Auth.showLogin();
   }
@@ -420,7 +433,7 @@ const App = (() => {
 
   async function enter(session) {
     state.token = session.token; state.user = session.user; state.perms = session.permissions; state.settings = session.settings;
-    sessionStorage.setItem('erph_token', session.token);
+    Store.set('erph_token', session.token);
     state.portal = null;
     renderLayout();
     if (!location.hash || location.hash === '#' || location.hash === '#/') history.replaceState(null, '', '#/' + defaultRoute());
@@ -443,11 +456,12 @@ const App = (() => {
       const h = a.getAttribute('href');
       if (h && h !== '#' && location.hash !== h) location.hash = h; else if (h === location.hash) route();
     });
-    const saved = sessionStorage.getItem('erph_token');
+    let saved = null;
+    try { saved = Store.get('erph_token'); } catch (e) { saved = null; }
     if (saved) {
       state.token = saved;
       try { const s = await api('auth.session', {}, { noRedirect: true }); return enter(s); }
-      catch (e) { state.token = null; sessionStorage.removeItem('erph_token'); }
+      catch (e) { state.token = null; Store.remove('erph_token'); }
     }
     Auth.boot();
   }

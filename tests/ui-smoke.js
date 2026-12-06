@@ -186,6 +186,30 @@ async function visit(page, errors, route, label) {
       await fp.close();
     }
 
+    /* ---------- strict browser privacy: sessionStorage throws inside the Apps Script iframe ---------- */
+    console.log('\n[startup] browser blocks storage in the iframe (strict cookie policy)');
+    {
+      const sctx = await browser.newContext({ viewport: { width: 1366, height: 860 } });
+      await sctx.addInitScript(() => { Object.defineProperty(window, 'sessionStorage', { get() { throw new DOMException('Access is denied for this document.', 'SecurityError'); } }); });
+      const sp = await sctx.newPage();
+      await sp.goto(BASE + 'frame');
+      const f = sp.frameLocator('#sandboxFrame');
+      const shown = await f.locator('#li-email').waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+      if (!shown) fail('login page appears (no endless spinner)', 'still on: ' + (await f.locator('#app').innerText().catch(() => '')).slice(0, 120));
+      else {
+        ok('login page appears (no endless spinner)');
+        await f.locator('#li-email').fill(ACCOUNTS.guru); await f.locator('#li-pass').fill('Demo1234');
+        await f.locator('#form-login button[type=submit]').click();
+        const inApp = await f.locator('#nav a').first().waitFor({ timeout: 15000 }).then(() => true).catch(() => false);
+        inApp ? ok('login works without storage') : fail('login works without storage', 'did not reach the app');
+        if (inApp) {
+          await f.locator('#nav a', { hasText: 'RPH Saya' }).click(); await sp.waitForTimeout(1200);
+          (await f.locator('#page-title').textContent()) === 'RPH Saya' ? ok('navigation works without storage') : fail('navigation works without storage', 'page did not change');
+        }
+      }
+      await sctx.close();
+    }
+
     /* ---------- responsive screenshots ---------- */
     console.log('\n[responsive] screenshots');
     const sizes = { desktop: { width: 1440, height: 900 }, tablet: { width: 820, height: 1180 }, mobile: { width: 390, height: 844 } };

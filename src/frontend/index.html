@@ -14,6 +14,44 @@
   <?!= include('frontend/css/responsive'); ?>
 </head>
 <body>
+  <script>
+  /* Boot watchdog – runs before any other app code, so it still works if a module fails to load.
+     Replaces the endless spinner with the real error (or a hint after 20 s). */
+  (function () {
+    var t0 = Date.now(), errors = [];
+    function booting() { var a = document.getElementById('app'); return a && a.querySelector('.boot'); }
+    function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+    function show(title, items, asBanner) {
+      var el = asBanner ? null : booting();
+      if (!el) { // app already running: show a banner instead of replacing the page
+        var bar = document.getElementById('boot-banner') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'boot-banner' }));
+        bar.setAttribute('style', 'position:fixed;left:0;right:0;top:0;z-index:999;background:#FDECEC;color:#7F1D1D;border-bottom:1px solid #F5C2C2;padding:8px 14px;font:13px/1.4 system-ui,sans-serif');
+        bar.textContent = title + ': ' + items.join(' ');
+        return;
+      }
+      el.innerHTML = '<div style="max-width:560px;text-align:left;font:14px/1.5 system-ui,sans-serif;color:#0F172A">' +
+        '<h2 style="margin:0 0 8px;font-size:18px;color:#B91C1C">' + esc(title) + '</h2>' +
+        '<ul style="margin:0 0 12px;padding-left:18px">' + items.map(function (i) { return '<li>' + esc(i) + '</li>'; }).join('') + '</ul>' +
+        '<button onclick="location.reload()" style="padding:8px 14px;border-radius:8px;border:1px solid #CBD5E1;background:#fff;cursor:pointer">Cuba lagi</button></div>';
+    }
+    window.__bootFail = function (msg) { errors.push(msg); show('SMART eRPH AI gagal dimulakan', errors.concat(['Sila tangkap layar mesej ini dan hantar kepada pentadbir sistem.'])); };
+    window.addEventListener('error', function (e) { if (booting()) window.__bootFail('Ralat: ' + (e.message || e.type) + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : '')); }, true);
+    window.addEventListener('unhandledrejection', function (e) { var r = e.reason || {}; if (booting()) window.__bootFail('Ralat: ' + (r.message || r.code || String(r)) + (r.detail ? ' – ' + r.detail : '')); });
+    window.addEventListener('load', function () {
+      var missing = ['UI', 'App', 'Auth', 'Charts', 'RphEditor', 'TimetableUI', 'AIUI', 'MASTER_DEF'].filter(function (n) { try { return typeof eval(n) === 'undefined'; } catch (e) { return true; } });
+      if (missing.length) show('Fail kod tidak lengkap atau rosak', ['Modul tidak dimuatkan: ' + missing.join(', ') + '.', 'Muat naik semula kod (clasp push) dan terbitkan versi baharu.'].concat(errors), true);
+    });
+    setTimeout(function () {
+      if (!booting() || errors.length) return;
+      show('Masih memuatkan selepas ' + Math.round((Date.now() - t0) / 1000) + ' saat…', [
+        'Semak sambungan internet, kemudian tekan "Cuba lagi".',
+        'Jika guna Chrome sekolah/DELIMa: cuba tetingkap biasa (bukan inkognito) atau benarkan kuki untuk script.google.com.',
+        'Pentadbir: buka Apps Script → Executions untuk melihat sama ada fungsi "api" dijalankan dan sebarang ralat.',
+        typeof google === 'undefined' ? 'google.script.run tidak tersedia – buka aplikasi melalui URL Web App (/exec).' : 'Permintaan pertama ke pelayan belum dijawab.'
+      ]);
+    }, 20000);
+  })();
+  </script>
   <div id="app">
     <div class="boot"><div class="spinner"></div><p>Memuatkan SMART eRPH AI…</p></div>
   </div>
