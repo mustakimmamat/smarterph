@@ -1,0 +1,448 @@
+<script>
+/* =====================================================================
+ * app.js – core: API client, auto-escaping templates, UI kit, router, layout.
+ * Security note: permissions here only decide what is SHOWN. Every action is
+ * authorised again on the server (Router.js + services).
+ * ===================================================================== */
+
+/* ---------- auto-escaping HTML templates ---------- */
+class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
+const raw = (s) => new Raw(String(s));
+const esc = (v) => String(v === null || v === undefined ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function fmtVal(v) {
+  if (v instanceof Raw) return v.s;
+  if (Array.isArray(v)) return v.map(fmtVal).join('');
+  if (v === null || v === undefined || v === false) return '';
+  return esc(v);
+}
+/** html`<b>${userText}</b>` – interpolations are escaped unless they are Raw (nested html``). */
+function html(strings, ...vals) { return new Raw(strings.reduce((o, s, i) => o + s + (i < vals.length ? fmtVal(vals[i]) : ''), '')); }
+
+/* ---------- date helpers (Asia/Kuala_Lumpur) ---------- */
+const D = {
+  TZ: 'Asia/Kuala_Lumpur',
+  DAYS: ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'],
+  MONTHS: ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'],
+  today() { return new Intl.DateTimeFormat('en-CA', { timeZone: D.TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); },
+  nowHm() { return new Intl.DateTimeFormat('en-GB', { timeZone: D.TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()); },
+  parse(s) { const p = String(s).split('-').map(Number); return new Date(Date.UTC(p[0], p[1] - 1, p[2])); },
+  fmt(d) { return d.toISOString().slice(0, 10); },
+  add(s, n) { const d = D.parse(s); d.setUTCDate(d.getUTCDate() + n); return D.fmt(d); },
+  dow(s) { return D.parse(s).getUTCDay(); },
+  week(s, start = 0) { const back = (D.dow(s) - start + 7) % 7; const from = D.add(s, -back); return { from, to: D.add(from, 6) }; },
+  month(s) { const [y, m] = s.split('-').map(Number); const last = new Date(Date.UTC(y, m, 0)).getUTCDate(); return { from: `${y}-${String(m).padStart(2, '0')}-01`, to: `${y}-${String(m).padStart(2, '0')}-${String(last).padStart(2, '0')}` }; },
+  show(s) { if (!s) return '-'; const p = String(s).slice(0, 10).split('-'); return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : s; },
+  showDT(s) { if (!s) return '-'; const t = String(s); return D.show(t.slice(0, 10)) + (t.length > 10 ? ' ' + t.slice(11, 16) : ''); },
+  long(s) { const d = D.parse(s); return `${D.DAYS[d.getUTCDay()]}, ${d.getUTCDate()} ${D.MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}`; },
+  ago(s) {
+    if (!s) return '';
+    const then = new Date(String(s).replace(' ', 'T') + '+08:00').getTime(); const m = Math.round((Date.now() - then) / 60000);
+    if (m < 1) return 'baru sahaja'; if (m < 60) return m + ' minit lalu'; if (m < 1440) return Math.round(m / 60) + ' jam lalu';
+    if (m < 10080) return Math.round(m / 1440) + ' hari lalu'; return D.show(s);
+  }
+};
+
+/* ---------- status vocabulary ---------- */
+const STATUS = {
+  NONE: ['Belum dijana', 'b-gray'], PENDING: ['Belum diisi', 'b-gray'], DRAFT: ['Draf', 'b-blue'], SUBMITTED: ['Dihantar', 'b-violet'],
+  UNDER_REVIEW: ['Dalam semakan', 'b-amber'], APPROVED: ['Diluluskan', 'b-green'], REVISION_REQUIRED: ['Perlu pembetulan', 'b-red']
+};
+
+/* ---------- UI kit ---------- */
+const UI = {
+  icon: (name, cls) => raw(`<i data-lucide="${esc(name)}"${cls ? ` class="${esc(cls)}"` : ''}></i>`),
+  status(s, missing) { const x = STATUS[s] || [s, 'b-gray']; return html`<span class="badge ${x[1]}">${x[0]}</span>${missing ? html` <span class="badge b-red plain">Lewat</span>` : ''}`; },
+  pct(v) { return v === null || v === undefined ? '-' : v + '%'; },
+  initials(n) { return String(n || '?').split(/\s+/).filter(w => !/^(cikgu|encik|puan|dr\.?|tuan|hj\.?)$/i.test(w)).slice(0, 2).map(w => w[0]).join('').toUpperCase() || '?'; },
+
+  toast(msg, type = 'info', ms = 3800) {
+    const el = document.createElement('div');
+    el.className = 'toast ' + type;
+    const ic = { success: 'check-circle-2', error: 'alert-circle', warning: 'alert-triangle', info: 'info' }[type];
+    el.innerHTML = html`${UI.icon(ic)}<span>${msg}</span>`;
+    document.getElementById('toasts').appendChild(el);
+    App.icons(el);
+    setTimeout(() => el.remove(), ms);
+  },
+
+  /** Opens a modal. body/footer are html``; returns {el, close}. */
+  modal({ title, body, footer, size = '', onClose, dismissable = true }) {
+    const root = document.getElementById('modal-root');
+    const ov = document.createElement('div');
+    ov.className = 'modal-overlay';
+    ov.innerHTML = html`<div class="modal ${size}" role="dialog" aria-modal="true" aria-label="${title}">
+      <div class="modal-head"><h2>${title}</h2><button class="icon-btn" data-close aria-label="Tutup">${UI.icon('x')}</button></div>
+      <div class="modal-body">${body || ''}</div>${footer ? html`<div class="modal-foot">${footer}</div>` : ''}</div>`;
+    const close = () => { ov.remove(); document.removeEventListener('keydown', onKey); onClose && onClose(); };
+    const onKey = (e) => { if (e.key === 'Escape' && dismissable) close(); };
+    ov.addEventListener('click', (e) => { if ((e.target === ov && dismissable) || e.target.closest('[data-close]')) close(); });
+    document.addEventListener('keydown', onKey);
+    root.appendChild(ov);
+    App.icons(ov);
+    const first = ov.querySelector('input:not([type=hidden]),select,textarea');
+    if (first) setTimeout(() => first.focus(), 30);
+    return { el: ov, close };
+  },
+
+  /** Confirmation dialog → Promise<boolean>. */
+  confirm({ title = 'Pengesahan', message, confirmText = 'Ya, teruskan', danger = false }) {
+    return new Promise((resolve) => {
+      let done = false;
+      const m = UI.modal({ title, size: 'sm', body: html`<p>${message}</p>`,
+        footer: html`<button class="btn" data-close>Batal</button><button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-ok>${confirmText}</button>`,
+        onClose: () => { if (!done) resolve(false); } });
+      m.el.querySelector('[data-ok]').onclick = () => { done = true; m.close(); resolve(true); };
+    });
+  },
+
+  /** Prompt dialog with textarea → Promise<string|null>. */
+  prompt({ title, label, placeholder = '', required = false, confirmText = 'Hantar', danger = false, value = '' }) {
+    return new Promise((resolve) => {
+      let done = false;
+      const m = UI.modal({ title, body: html`<div class="field"><label>${label}</label><textarea class="textarea" id="ui-prompt" placeholder="${placeholder}">${value}</textarea><span class="err">Ruangan ini wajib diisi.</span></div>`,
+        footer: html`<button class="btn" data-close>Batal</button><button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-ok>${confirmText}</button>`,
+        onClose: () => { if (!done) resolve(null); } });
+      m.el.querySelector('[data-ok]').onclick = () => {
+        const v = m.el.querySelector('#ui-prompt').value.trim();
+        if (required && !v) { m.el.querySelector('.field').classList.add('invalid'); return; }
+        done = true; m.close(); resolve(v);
+      };
+    });
+  },
+
+  loading(el, rows = 3) {
+    el.innerHTML = html`<div class="card-body">${Array.from({ length: rows }, () => html`<div class="skeleton sk-line" style="width:${60 + Math.round(Math.random() * 40)}%"></div>`)}</div>`;
+  },
+  loadingPage(el) {
+    el.innerHTML = html`<div class="stats">${[1, 2, 3, 4].map(() => html`<div class="skeleton sk-card"></div>`)}</div><div class="card">${raw('<div class="card-body">' + '<div class="skeleton sk-line"></div>'.repeat(5) + '</div>')}</div>`;
+  },
+  empty(title, text, icon = 'inbox', action) {
+    return html`<div class="state"><div class="state-ico">${UI.icon(icon)}</div><h3>${title}</h3>${text ? html`<p>${text}</p>` : ''}${action || ''}</div>`;
+  },
+  error(el, err, retry) {
+    el.innerHTML = html`<div class="state error"><div class="state-ico">${UI.icon('alert-triangle')}</div><h3>Ralat memuatkan data</h3><p>${err && err.message ? err.message : String(err)}</p>${retry ? html`<button class="btn" data-retry>${UI.icon('refresh-cw')} Cuba lagi</button>` : ''}</div>`;
+    if (retry) el.querySelector('[data-retry]').onclick = retry;
+    App.icons(el);
+  },
+
+  /** Sets a button to busy while promise runs. */
+  async busy(btn, fn) {
+    if (!btn) return fn();
+    if (btn.dataset.busy) return;
+    const old = btn.innerHTML; btn.dataset.busy = '1'; btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span>' + (btn.textContent.trim() ? ' Sila tunggu…' : '');
+    try { return await fn(); } finally { btn.disabled = false; delete btn.dataset.busy; btn.innerHTML = old; App.icons(btn); }
+  },
+
+  /** Collects named inputs of a form/container into an object. */
+  formData(root) {
+    const o = {};
+    root.querySelectorAll('[name]').forEach((el) => {
+      if (el.type === 'checkbox') { if (el.dataset.multi) { (o[el.name] = o[el.name] || []); if (el.checked) o[el.name].push(el.value); } else o[el.name] = el.checked; }
+      else if (el.type === 'radio') { if (el.checked) o[el.name] = el.value; }
+      else if (el.type !== 'file') o[el.name] = el.value;
+    });
+    return o;
+  },
+  /** Marks required empty fields. Returns true when valid. */
+  validate(root) {
+    let ok = true, first = null;
+    root.querySelectorAll('[required]').forEach((el) => {
+      const f = el.closest('.field');
+      const bad = !String(el.value || '').trim() || (el.type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(el.value));
+      if (f) f.classList.toggle('invalid', bad);
+      if (bad) { ok = false; first = first || el; }
+    });
+    if (first) { first.focus(); UI.toast('Sila lengkapkan ruangan yang ditandakan.', 'warning'); }
+    return ok;
+  },
+  options(list, valueKey, labelKey, selected, placeholder) {
+    return html`${placeholder !== undefined ? html`<option value="">${placeholder}</option>` : ''}${list.map((x) => html`<option value="${x[valueKey]}" ${String(x[valueKey]) === String(selected) ? raw('selected') : ''}>${typeof labelKey === 'function' ? labelKey(x) : x[labelKey]}</option>`)}`;
+  },
+
+  /**
+   * Client-side data table with search, sort, pagination and responsive card mode.
+   * columns: [{key,label,render(row)->html,num,sortable,width}]
+   */
+  table(container, { columns, rows, pageSize = 15, onRow, empty, search, searchKeys, rowClass }) {
+    const st = { rows: rows || [], page: 0, sort: null, dir: 1, q: '' };
+    container.innerHTML = html`${search ? html`<div class="filters"><div class="field grow search">${UI.icon('search')}<input class="input" placeholder="Cari…" data-q></div></div>` : ''}<div class="table-wrap" data-tw></div><div data-foot></div>`;
+    const tw = container.querySelector('[data-tw]'), foot = container.querySelector('[data-foot]');
+    const filtered = () => {
+      let r = st.rows;
+      if (st.q) { const q = st.q.toLowerCase(); r = r.filter((x) => (searchKeys || columns.map((c) => c.key)).some((k) => String(x[k] === undefined || x[k] === null ? '' : x[k]).toLowerCase().includes(q))); }
+      if (st.sort) r = r.slice().sort((a, b) => { const x = a[st.sort], y = b[st.sort]; return (x === y ? 0 : x === null || x === undefined ? -1 : y === null || y === undefined ? 1 : x > y ? 1 : -1) * st.dir; });
+      return r;
+    };
+    const draw = () => {
+      const all = filtered(); const pages = Math.max(1, Math.ceil(all.length / pageSize)); st.page = Math.min(st.page, pages - 1);
+      const view = all.slice(st.page * pageSize, st.page * pageSize + pageSize);
+      if (!all.length) { tw.innerHTML = fmtVal(empty || UI.empty('Tiada rekod', st.q ? 'Tiada padanan untuk carian anda.' : '')); foot.innerHTML = ''; App.icons(tw); return; }
+      tw.innerHTML = html`<table class="tbl responsive"><thead><tr>${columns.map((c) => html`<th class="${c.num ? 'num' : ''} ${c.sortable !== false && c.key ? 'sortable' : ''}" data-k="${c.key || ''}" style="${c.width ? 'width:' + c.width : ''}">${c.label}${st.sort === c.key ? (st.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`)}</tr></thead>
+        <tbody>${view.map((r, i) => html`<tr class="${onRow ? 'clickable' : ''} ${rowClass ? rowClass(r) : ''}" data-i="${i}">${columns.map((c) => html`<td class="${c.num ? 'num' : ''}" data-label="${c.label}">${c.render ? c.render(r) : (r[c.key] === null || r[c.key] === undefined || r[c.key] === '' ? '-' : r[c.key])}</td>`)}</tr>`)}</tbody></table>`;
+      foot.innerHTML = html`<div class="tbl-foot"><span>${all.length} rekod</span>${pages > 1 ? html`<div class="pager"><button class="btn btn-sm" data-p="-1" ${st.page === 0 ? raw('disabled') : ''}>‹</button><span class="btn btn-sm btn-ghost">${st.page + 1} / ${pages}</span><button class="btn btn-sm" data-p="1" ${st.page >= pages - 1 ? raw('disabled') : ''}>›</button></div>` : ''}</div>`;
+      tw.querySelectorAll('th.sortable').forEach((th) => th.onclick = () => { const k = th.dataset.k; st.dir = st.sort === k ? -st.dir : 1; st.sort = k; draw(); });
+      if (onRow) tw.querySelectorAll('tbody tr').forEach((tr) => tr.addEventListener('click', (e) => { if (e.target.closest('button,a,input,select,label')) return; onRow(view[+tr.dataset.i]); }));
+      foot.querySelectorAll('[data-p]').forEach((b) => b.onclick = () => { st.page += +b.dataset.p; draw(); });
+      App.icons(container);
+      api.onDraw && api.onDraw(view, tw);
+    };
+    const api = { update(r) { st.rows = r; draw(); }, filtered, el: container, onDraw: null };
+    if (search) container.querySelector('[data-q]').addEventListener('input', (e) => { st.q = e.target.value; st.page = 0; draw(); });
+    draw();
+    return api;
+  },
+
+  /** Reads a File into {name,mimeType,base64}. */
+  readFile(file, maxMb = 10) {
+    return new Promise((resolve, reject) => {
+      if (file.size > maxMb * 1024 * 1024) return reject(new Error(`Saiz fail melebihi ${maxMb} MB.`));
+      const r = new FileReader();
+      r.onload = () => resolve({ name: file.name, mimeType: file.type || 'application/octet-stream', base64: String(r.result).split(',')[1] });
+      r.onerror = () => reject(new Error('Gagal membaca fail.'));
+      r.readAsDataURL(file);
+    });
+  },
+  download(base64, filename, mime) {
+    const bin = atob(base64); const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    UI.saveBlob(new Blob([bytes], { type: mime }), filename);
+  },
+  saveBlob(blob, filename) {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  },
+  /** Excel-compatible CSV (UTF-8 BOM, quoted, formula-safe). */
+  downloadCsv(columns, rows, filename, header) {
+    const cell = (v) => { let s = v === null || v === undefined ? '' : String(v); if (/^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+    const lines = (header || []).map((h) => cell(h));
+    lines.push(columns.map((c) => cell(c.label)).join(','));
+    rows.forEach((r) => lines.push(columns.map((c) => cell(r[c.key])).join(',')));
+    UI.saveBlob(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }), filename);
+  },
+  printHtml(htmlStr) {
+    const w = window.open('', '_blank');
+    if (!w) { UI.toast('Tetingkap cetakan disekat. Benarkan pop-up atau gunakan Muat Turun PDF.', 'warning'); return; }
+    w.document.open(); w.document.write(htmlStr); w.document.close();
+    setTimeout(() => { w.focus(); w.print(); }, 400);
+  },
+  debounce(fn, ms = 400) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+};
+
+/* ---------- App: state, API, router, layout ---------- */
+const App = (() => {
+  const state = { token: null, user: null, perms: [], settings: {}, portal: null, unread: 0, master: null, logo: '' };
+  const views = {};
+  const charts = [];
+  let currentView = null;
+
+  /** Calls the server. Rejects with {code,message}. Retries once on transport failure. */
+  function api(action, payload = {}, opts = {}) {
+    const req = JSON.stringify({ action, payload, token: state.token });
+    const attempt = (n) => new Promise((resolve, reject) => {
+      if (!window.google || !google.script || !google.script.run) return reject({ code: 'NO_BACKEND', message: 'Aplikasi mesti dibuka melalui URL Web App Google Apps Script.' });
+      google.script.run
+        .withSuccessHandler((txt) => {
+          let res; try { res = JSON.parse(txt); } catch (e) { return reject({ code: 'BAD_RESPONSE', message: 'Respons pelayan tidak sah.' }); }
+          if (res.ok) resolve(res.data);
+          else {
+            if (res.error.code === 'UNAUTHENTICATED' && !opts.noRedirect) { sessionExpired(res.error.message); }
+            reject(res.error);
+          }
+        })
+        .withFailureHandler((err) => {
+          if (n < 1 && !opts.noRetry) return setTimeout(() => attempt(n + 1).then(resolve, reject), 800);
+          reject({ code: 'NETWORK', message: 'Sambungan ke pelayan gagal. Semak internet anda dan cuba lagi.', detail: String(err && err.message || err) });
+        })
+        .api(req);
+    });
+    return attempt(0);
+  }
+
+  function sessionExpired(msg) {
+    if (!state.token) return;
+    state.token = null; sessionStorage.removeItem('erph_token');
+    UI.toast(msg || 'Sesi tamat. Sila log masuk semula.', 'warning');
+    Auth.showLogin();
+  }
+
+  const can = (p) => state.perms.includes('*') || (Array.isArray(p) ? p : [p]).some((x) => state.perms.includes(x));
+
+  /* ---------- navigation definition ---------- */
+  const NAV = {
+    TEACHER: { label: 'Guru', items: [
+      { s: 'Utama' }, { id: 'dashboard', label: 'Papan Pemuka', icon: 'layout-dashboard', perm: 'teacher.dashboard' },
+      { id: 'rph', label: 'RPH Saya', icon: 'file-text', perm: 'rph.own' }, { id: 'rph-calendar', label: 'Kalendar RPH', icon: 'calendar-days', perm: 'rph.own' },
+      { id: 'timetable', label: 'Jadual Waktu', icon: 'clock', perm: 'timetable.own' }, { s: 'Pembantu' },
+      { id: 'ai', label: 'Pembantu AI', icon: 'sparkles', perm: 'rph.ai' }, { id: 'reflection', label: 'Refleksi PdP', icon: 'message-square-quote', perm: 'rph.own' },
+      { id: 'materials', label: 'Bahan PdP', icon: 'folder-open', perm: 'materials.own' }, { s: 'Lain-lain' },
+      { id: 'calendar', label: 'Takwim Sekolah', icon: 'calendar', perm: 'calendar.view' }, { id: 'my-reports', label: 'Laporan Saya', icon: 'bar-chart-3', perm: 'reports.own' },
+      { id: 'notifications', label: 'Notifikasi', icon: 'bell' }, { id: 'profile', label: 'Tetapan Profil', icon: 'user-cog' }] },
+    MANAGEMENT: { label: 'Pengurusan', items: [
+      { s: 'Pemantauan' }, { id: 'm-dashboard', label: 'Papan Pemuka', icon: 'gauge', perm: 'management.dashboard' },
+      { id: 'review', label: 'Semakan RPH', icon: 'clipboard-check', perm: 'review.rph', badge: 'review' },
+      { id: 'monitoring', label: 'Pemantauan Guru', icon: 'users', perm: 'monitoring.view' }, { id: 'departments', label: 'Pemantauan Bidang', icon: 'building-2', perm: 'monitoring.view' },
+      { id: 'panels', label: 'Pemantauan Panitia', icon: 'layers', perm: 'monitoring.view' }, { s: 'Pentadbiran' },
+      { id: 'school-calendar', label: 'Takwim Sekolah', icon: 'calendar-range', perm: 'calendar.manage' }, { id: 'announcements', label: 'Pengumuman', icon: 'megaphone', perm: 'announcements.manage' },
+      { id: 'reports', label: 'Laporan & Analitik', icon: 'pie-chart', perm: 'reports.view' }, { id: 'review-history', label: 'Sejarah Semakan', icon: 'history', perm: 'review.history' },
+      { id: 'approval', label: 'Pengesahan Digital', icon: 'pen-tool', perm: 'approval.sign' }] },
+    ADMIN: { label: 'Super Admin', items: [
+      { s: 'Pengguna' }, { id: 'users', label: 'Pengurusan Pengguna', icon: 'user-plus', perm: 'admin.users' }, { id: 'roles', label: 'Peranan & Kebenaran', icon: 'shield-check', perm: 'admin.roles' },
+      { id: 'reviewers', label: 'Lantikan Penyemak', icon: 'user-check', perm: 'admin.reviewers' }, { s: 'Data Induk' },
+      { id: 'admin-timetables', label: 'Jadual Waktu Guru', icon: 'table-2', perm: 'admin.timetables' }, { id: 'master/SUBJECTS', label: 'Subjek & Panitia', icon: 'book-open', perm: 'admin.masterdata' },
+      { id: 'master/CLASSES', label: 'Kelas & Bidang', icon: 'school', perm: 'admin.masterdata' }, { id: 'academic', label: 'Konfigurasi Akademik', icon: 'calendar-cog', perm: ['admin.settings', 'calendar.manage'] },
+      { s: 'Sistem' }, { id: 'settings', label: 'Konfigurasi Sistem', icon: 'settings', perm: 'admin.settings' }, { id: 'ai-config', label: 'Konfigurasi AI', icon: 'bot', perm: 'admin.ai' },
+      { id: 'audit', label: 'Jejak Audit', icon: 'scroll-text', perm: 'admin.audit' }, { id: 'database', label: 'Pangkalan Data', icon: 'database', perm: 'admin.database' },
+      { id: 'backup', label: 'Sandaran & Pemulihan', icon: 'hard-drive-download', perm: 'admin.backup' }] }
+  };
+  const visibleItems = (portal) => NAV[portal].items.filter((i) => i.s || !i.perm || can(i.perm));
+  const portalsAvailable = () => Object.keys(NAV).filter((p) => NAV[p].items.some((i) => i.id && i.perm && can(i.perm)));
+  const portalOf = (viewId) => Object.keys(NAV).find((p) => NAV[p].items.some((i) => i.id === viewId || (i.id && viewId.startsWith(i.id.split('/')[0] + '/') && i.id.includes('/'))));
+
+  function defaultRoute() {
+    if (can('teacher.dashboard') && state.user.teacherId && state.user.portal === 'TEACHER') return 'dashboard';
+    if (state.user.portal === 'ADMIN' && can('admin.users')) return 'users';
+    if (can('management.dashboard')) return 'm-dashboard';
+    if (can('teacher.dashboard')) return 'dashboard';
+    return 'profile';
+  }
+
+  /* ---------- layout ---------- */
+  function renderLayout() {
+    const portals = portalsAvailable();
+    if (!state.portal || !portals.includes(state.portal)) state.portal = portals.includes(state.user.portal) ? state.user.portal : portals[0] || 'TEACHER';
+    const u = state.user;
+    document.getElementById('app').innerHTML = html`
+      <div class="layout">
+        <aside class="sidebar" id="sidebar">
+          <div class="brand"><div class="brand-logo">${state.logo ? html`<img src="${state.logo}" alt="">` : 'eR'}</div><div><b>SMART eRPH AI</b><span>${state.settings.schoolName || 'SM Sains Setiu'}</span></div></div>
+          ${portals.length > 1 ? html`<div class="portal-switch" role="tablist">${portals.map((p) => html`<button data-portal="${p}" class="${p === state.portal ? 'active' : ''}">${NAV[p].label}</button>`)}</div>` : ''}
+          <nav class="nav" id="nav"></nav>
+          <div class="sidebar-foot">v${state.settings.version || ''} • ${state.settings.academicYear ? 'Sesi ' + state.settings.academicYear : ''}</div>
+        </aside>
+        <div class="backdrop" id="backdrop"></div>
+        <div class="main">
+          <header class="topbar">
+            <button class="icon-btn menu-toggle" id="menu-toggle" aria-label="Menu">${UI.icon('menu')}</button>
+            <div class="title" id="page-title"></div>
+            <button class="icon-btn" id="btn-notif" aria-label="Notifikasi">${UI.icon('bell')}<span class="dot hidden" id="notif-dot"><span class="badge-count" id="notif-count">0</span></span></button>
+            <div class="user-chip" id="user-chip" title="Profil"><div class="avatar">${UI.initials(u.name)}</div><div class="meta"><b>${u.name}</b><span>${u.roleName}</span></div></div>
+            <button class="icon-btn" id="btn-logout" title="Log keluar" aria-label="Log keluar">${UI.icon('log-out')}</button>
+          </header>
+          <main class="content" id="view"></main>
+        </div>
+      </div>`;
+    renderNav();
+    document.querySelectorAll('[data-portal]').forEach((b) => b.onclick = () => {
+      state.portal = b.dataset.portal;
+      const first = visibleItems(state.portal).find((i) => i.id);
+      if (first) location.hash = '#/' + first.id;
+      renderLayoutChrome();
+    });
+    document.getElementById('menu-toggle').onclick = () => document.body.classList.toggle('nav-open');
+    document.getElementById('backdrop').onclick = () => document.body.classList.remove('nav-open');
+    document.getElementById('btn-notif').onclick = () => go('notifications');
+    document.getElementById('user-chip').onclick = () => go('profile');
+    document.getElementById('btn-logout').onclick = async () => { if (await UI.confirm({ title: 'Log keluar', message: 'Anda pasti mahu log keluar?', confirmText: 'Log keluar' })) Auth.logout(); };
+    icons();
+  }
+  function renderLayoutChrome() {
+    document.querySelectorAll('[data-portal]').forEach((b) => b.classList.toggle('active', b.dataset.portal === state.portal));
+    renderNav();
+  }
+  function renderNav() {
+    const nav = document.getElementById('nav'); if (!nav) return;
+    const cur = (location.hash.replace(/^#\/?/, '').split('?')[0]) || '';
+    nav.innerHTML = html`${visibleItems(state.portal).map((i) => i.s ? html`<div class="nav-label">${i.s}</div>` :
+      html`<a href="#/${i.id}" class="${cur === i.id || cur.startsWith(i.id + '/') ? 'active' : ''}">${UI.icon(i.icon)}<span>${i.label}</span>${i.id === 'notifications' && state.unread ? html`<span class="badge-count">${state.unread}</span>` : ''}</a>`)}`;
+    nav.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => document.body.classList.remove('nav-open')));
+    icons(nav);
+  }
+  function setUnread(n) {
+    state.unread = n || 0;
+    const dot = document.getElementById('notif-dot');
+    if (dot) { dot.classList.toggle('hidden', !state.unread); document.getElementById('notif-count').textContent = state.unread > 99 ? '99+' : state.unread; }
+    renderNav();
+  }
+
+  /* ---------- router ---------- */
+  function parseHash() {
+    const h = location.hash.replace(/^#\/?/, '');
+    const [path, qs] = h.split('?');
+    const segs = (path || '').split('/').filter(Boolean).map(decodeURIComponent);
+    const query = {}; (qs || '').split('&').filter(Boolean).forEach((kv) => { const [k, v] = kv.split('='); query[decodeURIComponent(k)] = decodeURIComponent(v || ''); });
+    return { segs, query };
+  }
+  function go(route) { location.hash = '#/' + route; }
+
+  async function route() {
+    if (!state.token) return;
+    destroyCharts();
+    const { segs, query } = parseHash();
+    let id = segs[0] || defaultRoute();
+    let view = views[id];
+    const el = document.getElementById('view');
+    if (!el) return;
+    if (!view) { id = defaultRoute(); view = views[id]; history.replaceState(null, '', '#/' + id); }
+    if (view.perm && !can(view.perm)) {
+      el.innerHTML = html`${UI.empty('Akses tidak dibenarkan', 'Anda tidak mempunyai kebenaran untuk membuka halaman ini.', 'lock')}`; icons(el); return;
+    }
+    const portal = view.portal || portalOf(id);
+    if (portal && portal !== state.portal && portalsAvailable().includes(portal)) { state.portal = portal; renderLayoutChrome(); } else renderNav();
+    document.getElementById('page-title').textContent = typeof view.title === 'function' ? view.title(segs) : view.title;
+    document.title = (typeof view.title === 'function' ? view.title(segs) : view.title) + ' – SMART eRPH AI';
+    currentView = id;
+    el.innerHTML = '';
+    window.scrollTo(0, 0);
+    if (App.beforeLeave) { const fn = App.beforeLeave; App.beforeLeave = null; try { fn(); } catch (e) { /* ignore */ } }
+    try { await view.render(el, { params: segs.slice(1), query }); icons(el); }
+    catch (err) { if (err && err.code === 'UNAUTHENTICATED') return; console.error(err); UI.error(el, err, route); }
+  }
+
+  /* ---------- helpers ---------- */
+  function icons(root) { if (window.lucide && lucide.createIcons) { try { lucide.createIcons({ attrs: { 'stroke-width': 2 }, nameAttr: 'data-lucide' }); } catch (e) { /* ignore */ } } }
+  function chart(canvas, config) {
+    if (!window.Chart) { canvas.parentElement.innerHTML = '<p class="muted small center" style="padding:30px">Carta tidak dapat dimuatkan (Chart.js).</p>'; return null; }
+    Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
+    Chart.defaults.color = '#475569';
+    const c = new Chart(canvas, config); charts.push(c); return c;
+  }
+  function destroyCharts() { while (charts.length) { try { charts.pop().destroy(); } catch (e) { /* ignore */ } } }
+  async function master(force) {
+    if (!state.master || force) state.master = await api('master.all');
+    return state.master;
+  }
+  const lookup = (list, key, id, field = 'name') => { const x = (list || []).find((i) => i[key] === id); return x ? x[field] : ''; };
+
+  async function refreshUnread() {
+    try { const n = await api('notifications.list', { limit: 1 }, { noRetry: true }); setUnread(n.unread); } catch (e) { /* silent */ }
+  }
+
+  async function enter(session) {
+    state.token = session.token; state.user = session.user; state.perms = session.permissions; state.settings = session.settings;
+    sessionStorage.setItem('erph_token', session.token);
+    state.portal = null;
+    renderLayout();
+    if (!location.hash || location.hash === '#' || location.hash === '#/') history.replaceState(null, '', '#/' + defaultRoute());
+    await route();
+    refreshUnread();
+    clearInterval(state.poll); state.poll = setInterval(refreshUnread, 120000);
+    if (state.settings.hasLogo) api('school.logo').then((r) => { state.logo = r.dataUri; const b = document.querySelector('.brand-logo'); if (b && r.dataUri) b.innerHTML = html`<img src="${r.dataUri}" alt="Logo">`.s; }).catch(() => {});
+  }
+
+  function register(id, def) { views[id] = def; }
+
+  async function start() {
+    window.addEventListener('hashchange', route);
+    const saved = sessionStorage.getItem('erph_token');
+    if (saved) {
+      state.token = saved;
+      try { const s = await api('auth.session', {}, { noRedirect: true }); return enter(s); }
+      catch (e) { state.token = null; sessionStorage.removeItem('erph_token'); }
+    }
+    Auth.boot();
+  }
+
+  return { state, api, can, go, route, register, start, enter, icons, chart, master, lookup, setUnread, refreshUnread, renderNav, NAV, beforeLeave: null, get currentView() { return currentView; } };
+})();
+</script>

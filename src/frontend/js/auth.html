@@ -1,0 +1,67 @@
+<script>
+/* auth.js – login (Google identity + password), first-run setup, logout */
+const Auth = {
+  async boot() {
+    const app = document.getElementById('app');
+    let info;
+    try { info = await App.api('auth.bootstrap', {}, { noRedirect: true }); }
+    catch (e) { UI.error(app, e, () => Auth.boot()); return; }
+    Auth.info = info;
+    Auth.showLogin(info.needsSetup ? 'setup' : 'login');
+  },
+
+  showLogin(which) {
+    clearInterval(App.state.poll);
+    const app = document.getElementById('app');
+    app.innerHTML = document.getElementById('tpl-auth').innerHTML;
+    if (Auth.info) app.querySelector('[data-school]').textContent = Auth.info.schoolName;
+    const card = document.getElementById('auth-card');
+    card.innerHTML = document.getElementById(which === 'setup' ? 'tpl-setup' : 'tpl-login').innerHTML;
+    App.icons(app);
+    if (which === 'setup') return Auth.bindSetup(card);
+    if (Auth.info && Auth.info.googleEmail) card.querySelector('[data-gmail]').textContent = '(' + Auth.info.googleEmail + ')';
+    card.querySelector('#btn-google').onclick = (e) => UI.busy(e.currentTarget, async () => {
+      try { await App.enter(await App.api('auth.google', {}, { noRedirect: true })); }
+      catch (err) { Auth.showError(card, '#login-error', err.message); }
+    });
+    const form = card.querySelector('#form-login');
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (!UI.validate(form)) return;
+      const btn = form.querySelector('[type=submit]');
+      UI.busy(btn, async () => {
+        try { await App.enter(await App.api('auth.login', UI.formData(form), { noRedirect: true })); }
+        catch (err) { Auth.showError(card, '#login-error', err.message); form.querySelector('[name=password]').value = ''; }
+      });
+    };
+  },
+
+  bindSetup(card) {
+    const form = card.querySelector('#form-setup');
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      if (!UI.validate(form)) return;
+      const data = UI.formData(form);
+      UI.busy(form.querySelector('[type=submit]'), async () => {
+        try {
+          await App.api('auth.setup', data, { noRedirect: true });
+          UI.toast('Sistem berjaya dikonfigurasi. Selamat datang!', 'success');
+          await App.enter(await App.api('auth.login', { email: data.email, password: data.password }, { noRedirect: true }));
+          App.go('users');
+        } catch (err) { Auth.showError(card, '#setup-error', err.message); }
+      });
+    };
+  },
+
+  showError(card, sel, msg) { const el = card.querySelector(sel); el.textContent = msg; el.classList.remove('hidden'); },
+
+  async logout() {
+    try { await App.api('auth.logout', {}, { noRedirect: true, noRetry: true }); } catch (e) { /* ignore */ }
+    App.state.token = null; sessionStorage.removeItem('erph_token');
+    history.replaceState(null, '', '#/');
+    Auth.info = Auth.info || {};
+    Auth.showLogin('login');
+    UI.toast('Anda telah log keluar.', 'info');
+  }
+};
+</script>

@@ -1,0 +1,154 @@
+<script>
+/* timetable.js – smart timetable: weekly grid, manual sessions, upload (image/PDF/CSV/Excel) with verification */
+
+const TimetableUI = {
+  async render(el, teacherId, backRoute) {
+    UI.loadingPage(el);
+    const ms = await App.master();
+    let d = await App.api('timetable.get', teacherId ? { teacherId } : {});
+    const draw = () => {
+      const days = d.workingDays.slice().sort((a, b) => ((a - (App.state.settings.weekStartDay || 0) + 7) % 7) - ((b - (App.state.settings.weekStartDay || 0) + 7) % 7));
+      const times = [...new Set(d.sessions.map((s) => s.startTime).concat((d.periods || []).map((p) => p[0])))].sort();
+      el.innerHTML = html`<div class="page-head"><div><div class="row" style="gap:8px">${backRoute ? html`<a class="btn btn-sm btn-ghost" href="#/${backRoute}">${UI.icon('arrow-left')}</a>` : ''}<h1>Jadual Waktu${teacherId ? ' – ' + d.teacherName : ''}</h1></div>
+        <p>${d.weeklyPeriods} sesi seminggu${d.timetable && d.timetable.effectiveFrom ? ' • berkuat kuasa ' + D.show(d.timetable.effectiveFrom) : ''}. RPH dijana berdasarkan sesi ini.</p></div>
+        <div class="page-actions"><button class="btn" id="btn-upload">${UI.icon('upload')} Muat Naik Jadual</button><button class="btn" id="btn-add">${UI.icon('plus')} Tambah Sesi</button>
+        <button class="btn btn-primary" id="btn-gen">${UI.icon('wand-2')} Jana RPH</button></div></div>
+        <div class="tabs"><button class="active" data-t="grid">${UI.icon('table-2')} Grid Mingguan</button><button data-t="list">${UI.icon('list')} Senarai Sesi</button><button data-t="hist">${UI.icon('history')} Sejarah</button></div>
+        <div data-p="grid" class="card"><div class="card-body table-wrap">${d.sessions.length ? TimetableUI.grid(days, times, d.sessions) : UI.empty('Tiada sesi dalam jadual waktu', 'Tambah sesi secara manual atau muat naik jadual (imej, PDF, CSV atau Excel).', 'calendar-plus')}</div></div>
+        <div data-p="list" class="card hidden" id="list"></div>
+        <div data-p="hist" class="card hidden" id="hist"></div>`;
+      el.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => { el.querySelectorAll('[data-t]').forEach((x) => x.classList.toggle('active', x === b)); el.querySelectorAll('[data-p]').forEach((p) => p.classList.toggle('hidden', p.dataset.p !== b.dataset.t)); });
+      UI.table(el.querySelector('#list'), { rows: d.sessions, pageSize: 50, columns: [{ key: 'dayOfWeek', label: 'Hari', render: (s) => s.day }, { key: 'startTime', label: 'Masa', render: (s) => s.startTime + '–' + s.endTime },
+        { key: 'subjectName', label: 'Subjek' }, { key: 'className', label: 'Kelas' }, { key: 'room', label: 'Bilik' }], onRow: (s) => edit(s) });
+      UI.table(el.querySelector('#hist'), { rows: d.history, columns: [{ key: 'title', label: 'Jadual' }, { key: 'sourceType', label: 'Sumber' }, { key: 'effectiveFrom', label: 'Berkuat kuasa', render: (t) => D.show(t.effectiveFrom) }, { key: 'effectiveTo', label: 'Hingga', render: (t) => D.show(t.effectiveTo) }, { key: 'status', label: 'Status', render: (t) => html`<span class="badge ${t.status === 'ACTIVE' ? 'b-green' : 'b-gray'}">${t.status === 'ACTIVE' ? 'Aktif' : 'Arkib'}</span>` }] });
+      el.querySelectorAll('[data-sid]').forEach((c) => c.onclick = () => edit(d.sessions.find((s) => s.sessionId === c.dataset.sid)));
+      el.querySelector('#btn-add').onclick = () => edit(null);
+      el.querySelector('#btn-upload').onclick = () => TimetableUI.uploadDialog(teacherId, ms, async () => { d = await App.api('timetable.get', teacherId ? { teacherId } : {}); draw(); });
+      el.querySelector('#btn-gen').onclick = () => teacherId ? adminGenerate(teacherId) : generateDialog();
+      App.icons(el);
+    };
+    const edit = (s) => {
+      const days = d.workingDays.concat(s && !d.workingDays.includes(s.dayOfWeek) ? [s.dayOfWeek] : []);
+      const m = UI.modal({ title: s ? 'Sunting Sesi' : 'Tambah Sesi PdP', body: html`<form class="form-grid" novalidate>
+        <div class="field"><label>Hari <span class="req">*</span></label><select class="select" name="dayOfWeek" required>${UI.options(days.map((x) => ({ v: x, l: D.DAYS[x] })), 'v', 'l', s ? s.dayOfWeek : days[0])}</select></div>
+        <div class="field"><label>Waktu (pilihan)</label><select class="select" id="period">${UI.options((d.periods || []).map((p, i) => ({ v: i, l: `${p[0]} – ${p[1]}` })), 'v', 'l', '', '— Pilih waktu —')}</select></div>
+        <div class="field"><label>Masa mula <span class="req">*</span></label><input type="time" class="input" name="startTime" value="${s ? s.startTime : ''}" required></div>
+        <div class="field"><label>Masa tamat <span class="req">*</span></label><input type="time" class="input" name="endTime" value="${s ? s.endTime : ''}" required></div>
+        <div class="field"><label>Subjek <span class="req">*</span></label><select class="select" name="subjectId" required>${UI.options(ms.subjects.filter((x) => x.status !== 'INACTIVE'), 'subjectId', 'name', s && s.subjectId, '— Pilih —')}</select><span class="err">Wajib.</span></div>
+        <div class="field"><label>Kelas <span class="req">*</span></label><select class="select" name="classId" required>${UI.options(ms.classes.filter((x) => x.status !== 'INACTIVE'), 'classId', 'name', s && s.classId, '— Pilih —')}</select><span class="err">Wajib.</span></div>
+        <div class="field full"><label>Bilik / lokasi</label><input class="input" name="room" value="${s ? s.room : ''}" maxlength="40"></div></form>`,
+        footer: html`${s ? html`<button class="btn btn-danger" data-del style="margin-right:auto">${UI.icon('trash-2')} Padam</button>` : ''}<button class="btn" data-close>Batal</button><button class="btn btn-primary" data-ok>${UI.icon('save')} Simpan</button>` });
+      const f = m.el.querySelector('form');
+      f.querySelector('#period').onchange = (e) => { const p = d.periods[e.target.value]; if (p) { f.startTime.value = p[0]; f.endTime.value = p[1]; } };
+      m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+        if (!UI.validate(f)) return;
+        try {
+          d = await App.api('timetable.saveSession', Object.assign(UI.formData(f), { sessionId: s ? s.sessionId : undefined, teacherId }));
+          m.close(); UI.toast('Sesi disimpan.', 'success'); if (d.warning) UI.toast(d.warning, 'warning', 6000); draw();
+        } catch (err) { UI.toast(err.message, 'error'); }
+      });
+      const del = m.el.querySelector('[data-del]');
+      if (del) del.onclick = async () => {
+        if (!(await UI.confirm({ title: 'Padam sesi', message: 'Sesi akan dibuang daripada jadual. RPH kosong yang belum diisi bagi sesi ini (tarikh akan datang) turut dibuang.', confirmText: 'Padam', danger: true }))) return;
+        try { d = await App.api('timetable.deleteSession', { sessionId: s.sessionId }); m.close(); UI.toast('Sesi dipadam.', 'success'); draw(); } catch (err) { UI.toast(err.message, 'error'); }
+      };
+    };
+    draw();
+  },
+
+  grid(days, times, sessions) {
+    const cols = `90px repeat(${days.length}, minmax(120px, 1fr))`;
+    const rows = times.map((t) => html`<div class="h">${t}</div>${days.map((dw) => {
+      const s = sessions.find((x) => x.dayOfWeek === dw && x.startTime === t);
+      return s ? html`<div class="tt-cell" data-sid="${s.sessionId}" title="Klik untuk sunting"><b>${s.subjectCode || s.subjectName}</b><span>${s.className}</span><br><span>${s.startTime}–${s.endTime}${s.room ? ' • ' + s.room : ''}</span></div>` : html`<div></div>`;
+    })}`);
+    return html`<div class="tt-grid" style="grid-template-columns:${cols}"><div class="h">Masa</div>${days.map((x) => html`<div class="h">${D.DAYS[x]}</div>`)}${rows}</div>`;
+  },
+
+  uploadDialog(teacherId, ms, after) {
+    const m = UI.modal({ title: 'Muat Naik Jadual Waktu', size: 'xl', body: html`<div id="up-step1">
+      <div class="drop" id="drop" tabindex="0">${UI.icon('upload-cloud')}<p style="margin-top:8px"><b>Seret fail ke sini</b> atau klik untuk memilih</p><p class="small">Imej (PNG/JPG), PDF, CSV atau Excel • maks 10 MB</p><input type="file" id="file" class="hidden" accept="image/png,image/jpeg,image/webp,application/pdf,.csv,.xlsx,.xls"></div>
+      <div class="alert alert-info" style="margin-top:14px">${UI.icon('info')}<div><b>Imej / PDF</b> diekstrak menggunakan AI (OCR). <b>CSV / Excel</b>: lajur <i>Hari, Masa Mula, Masa Tamat, Subjek, Kelas</i> (atau grid hari × waktu). Semua hasil <b>mesti disemak</b> sebelum disimpan.</div></div>
+      <div class="row" style="margin-top:10px"><button class="btn btn-sm" id="tpl">${UI.icon('download')} Muat turun templat CSV</button></div></div><div id="up-step2" class="hidden"></div>`,
+      footer: html`<button class="btn" data-close>Batal</button><button class="btn btn-primary hidden" data-ok>${UI.icon('save')} Sahkan & Simpan</button>` });
+    const drop = m.el.querySelector('#drop'), input = m.el.querySelector('#file');
+    m.el.querySelector('#tpl').onclick = () => UI.saveBlob(new Blob(['﻿Hari,Masa Mula,Masa Tamat,Subjek,Kelas,Bilik\r\nIsnin,07:30,08:30,Fizik,4 Al-Biruni,Makmal 1\r\n'], { type: 'text/csv' }), 'templat-jadual-waktu.csv');
+    drop.onclick = () => input.click();
+    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('drag'); };
+    drop.ondragleave = () => drop.classList.remove('drag');
+    drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('drag'); if (e.dataTransfer.files[0]) handle(e.dataTransfer.files[0]); };
+    input.onchange = () => input.files[0] && handle(input.files[0]);
+    let result = null;
+    async function handle(file) {
+      drop.innerHTML = html`<div class="spinner" style="margin:0 auto"></div><p style="margin-top:10px">Memproses <b>${file.name}</b>… ${/image|pdf/.test(file.type) ? 'AI sedang membaca jadual (sehingga 30 saat).' : ''}</p>`.s;
+      try {
+        const f = await UI.readFile(file);
+        result = await App.api('timetable.upload', { teacherId, file: f });
+        showVerify();
+      } catch (err) {
+        drop.innerHTML = html`${UI.icon('alert-triangle')}<p style="margin-top:8px;color:var(--danger)">${err.message}</p><p class="small">Klik untuk cuba fail lain.</p>`.s; App.icons(drop);
+        drop.appendChild(input);
+      }
+    }
+    function showVerify() {
+      m.el.querySelector('#up-step1').classList.add('hidden');
+      const s2 = m.el.querySelector('#up-step2'); s2.classList.remove('hidden');
+      const warnCount = result.rows.filter((r) => r.warnings.length).length;
+      s2.innerHTML = html`<div class="alert ${warnCount ? 'alert-warning' : 'alert-success'}" style="margin-bottom:12px">${UI.icon(warnCount ? 'alert-triangle' : 'check-circle-2')}<div>${result.rows.length} sesi dikesan daripada <b>${result.fileName}</b> (${result.format}). ${warnCount ? warnCount + ' baris perlu dibetulkan.' : 'Sila semak sebelum menyimpan.'} ${result.teacherDetected ? 'Guru dikesan: ' + result.teacherDetected : ''}</div></div>
+        <div class="form-grid" style="margin-bottom:12px"><div class="field"><label>Berkuat kuasa mulai</label><input type="date" class="input" id="eff" value="${D.today()}"></div>
+        <div class="field"><label>Mod</label><select class="select" id="mode"><option value="replace">Ganti jadual semasa (jadual lama diarkibkan)</option><option value="append">Tambah kepada jadual semasa</option></select></div></div>
+        <div class="table-wrap"><table class="tbl"><thead><tr><th></th><th>Hari</th><th>Mula</th><th>Tamat</th><th>Subjek</th><th>Kelas</th><th>Catatan</th></tr></thead><tbody>
+        ${result.rows.map((r, i) => html`<tr data-row="${i}"><td><input type="checkbox" class="keep" checked aria-label="Simpan baris"></td>
+          <td><select class="select" name="dayOfWeek" style="min-width:100px">${UI.options(D.DAYS.map((n, k) => ({ v: k, l: n })), 'v', 'l', r.dayOfWeek, '?')}</select></td>
+          <td><input type="time" class="input" name="startTime" value="${r.startTime}"></td><td><input type="time" class="input" name="endTime" value="${r.endTime}"></td>
+          <td><select class="select" name="subjectId" style="min-width:140px">${UI.options(ms.subjects, 'subjectId', 'name', r.subjectId, '— ' + (r.subjectText || 'Pilih') + ' —')}</select></td>
+          <td><select class="select" name="classId" style="min-width:130px">${UI.options(ms.classes, 'classId', 'name', r.classId, '— ' + (r.classText || 'Pilih') + ' —')}</select></td>
+          <td class="small" style="color:var(--warning)">${r.warnings.join('; ')}</td></tr>`)}</tbody></table></div>`;
+      m.el.querySelector('[data-ok]').classList.remove('hidden');
+      App.icons(s2);
+    }
+    m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+      const rows = [...m.el.querySelectorAll('tr[data-row]')].filter((tr) => tr.querySelector('.keep').checked).map((tr) => UI.formData(tr));
+      const bad = rows.findIndex((r) => r.dayOfWeek === '' || !r.startTime || !r.endTime || !r.subjectId || !r.classId);
+      if (!rows.length) return UI.toast('Tiada baris dipilih.', 'warning');
+      if (bad > -1) return UI.toast(`Baris ${bad + 1}: lengkapkan hari, masa, subjek dan kelas (atau nyahtanda baris).`, 'warning', 6000);
+      try {
+        const res = await App.api('timetable.saveExtracted', { teacherId, sessions: rows, sourceType: result.sourceType, sourceFileId: result.fileId, effectiveFrom: m.el.querySelector('#eff').value, replaceExisting: m.el.querySelector('#mode').value === 'replace' });
+        m.close(); UI.toast(`${res.added} sesi disimpan${res.skipped ? ', ' + res.skipped + ' dilangkau (bertindih)' : ''}.`, 'success'); after();
+      } catch (err) { UI.toast(err.message, 'error', 6000); }
+    });
+  }
+};
+
+function adminGenerate(teacherId) {
+  const wk = D.week(D.today(), App.state.settings.weekStartDay || 0);
+  UI.confirm({ title: 'Jana RPH', message: `Jana RPH (belum diisi) untuk guru ini bagi minggu ${D.show(wk.from)} – ${D.show(wk.to)}?`, confirmText: 'Jana' }).then(async (ok) => {
+    if (!ok) return;
+    try { const r = await App.api('rph.generate', { teacherId, from: wk.from, to: wk.to }); UI.toast(`${r.created} RPH dijana.`, 'success'); } catch (e) { UI.toast(e.message, 'error'); }
+  });
+}
+
+App.register('timetable', { title: 'Jadual Waktu', perm: 'timetable.own', render: (el) => TimetableUI.render(el, null) });
+
+App.register('admin-timetables', {
+  title: 'Jadual Waktu Guru', perm: 'admin.timetables',
+  async render(el, { params }) {
+    if (params[0]) return TimetableUI.render(el, params[0], 'admin-timetables');
+    el.innerHTML = html`<div class="page-head"><div><h1>Jadual Waktu Guru</h1><p>Urus jadual waktu semua guru. Klik guru untuk melihat atau menyunting.</p></div>
+      <div class="page-actions"><button class="btn btn-primary" id="gen-all">${UI.icon('wand-2')} Jana RPH Semua Guru</button></div></div><div class="card" id="tbl"></div>`;
+    UI.loading(el.querySelector('#tbl'));
+    const rows = await App.api('timetable.overview');
+    UI.table(el.querySelector('#tbl'), { rows, search: true, searchKeys: ['name', 'departmentName'], columns: [{ key: 'name', label: 'Guru', render: (r) => html`<b>${r.name}</b>` }, { key: 'departmentName', label: 'Bidang' },
+      { key: 'sessions', label: 'Sesi/minggu', num: true }, { key: 'hasTimetable', label: 'Status', render: (r) => r.hasTimetable ? html`<span class="badge b-green">Lengkap</span>` : html`<span class="badge b-amber">Tiada jadual</span>` }, { key: 'updatedAt', label: 'Dikemas kini', render: (r) => D.showDT(r.updatedAt) }],
+      onRow: (r) => App.go('admin-timetables/' + r.teacherId) });
+    el.querySelector('#gen-all').onclick = () => {
+      const wk = D.week(D.today(), App.state.settings.weekStartDay || 0);
+      const m = UI.modal({ title: 'Jana RPH untuk Semua Guru', body: html`<div class="form-grid"><div class="field"><label>Dari</label><input type="date" class="input" name="from" value="${wk.from}"></div><div class="field"><label>Hingga</label><input type="date" class="input" name="to" value="${wk.to}"></div></div><p class="small muted" style="margin-top:10px">Cuti & hari tiada PdP dikecualikan. Tiada duplikasi.</p>`,
+        footer: html`<button class="btn" data-close>Batal</button><button class="btn btn-primary" data-ok>Jana</button>` });
+      m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+        try { const r = await App.api('rph.generate', Object.assign({ allTeachers: true }, UI.formData(m.el))); m.close(); UI.toast(`${r.created} RPH dijana untuk semua guru.`, 'success'); } catch (err) { UI.toast(err.message, 'error'); }
+      });
+    };
+  }
+});
+</script>

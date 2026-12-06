@@ -1,0 +1,103 @@
+<script>
+/* calendar.js – school calendar (view & manage) and academic configuration */
+
+async function calendarPage(el, query, manage) {
+  const month = query.m || D.today().slice(0, 7);
+  const range = D.month(month + '-01');
+  const route = manage ? 'school-calendar' : 'calendar';
+  el.innerHTML = html`<div class="page-head"><div><h1>Takwim Sekolah</h1><p>Cuti, peperiksaan dan hari tiada PdP dikecualikan secara automatik daripada pengiraan RPH.</p></div>
+    <div class="page-actions"><button class="btn" data-m="-1">${UI.icon('chevron-left')}</button><b class="btn btn-ghost">${D.MONTHS[+month.slice(5) - 1]} ${month.slice(0, 4)}</b><button class="btn" data-m="1">${UI.icon('chevron-right')}</button>
+    ${manage ? html`<button class="btn btn-primary" id="add">${UI.icon('plus')} Tambah Acara</button>` : ''}</div></div>
+    <div class="grid grid-main"><div class="card"><div class="card-body flush table-wrap" id="cal"></div></div><div class="card"><div class="card-head"><h2>Acara Bulan Ini</h2></div><div id="list"></div></div></div>`;
+  el.querySelectorAll('[data-m]').forEach((b) => b.onclick = () => { const [y, mo] = month.split('-').map(Number); App.go(route + '?m=' + D.fmt(new Date(Date.UTC(y, mo - 1 + +b.dataset.m, 1))).slice(0, 7)); });
+  UI.loading(el.querySelector('#cal'));
+  const cal = await App.api('calendar.list', { from: D.week(range.from).from, to: D.week(range.to).to });
+  el.querySelector('#cal').innerHTML = calendarGrid(range, cal).s;
+  const inMonth = cal.events.filter((e) => e.endDate >= range.from && e.startDate <= range.to);
+  const listEl = el.querySelector('#list');
+  listEl.innerHTML = inMonth.length ? html`<ul class="list">${inMonth.map((e) => html`<li class="clickable" data-ev="${e.eventId}"><div class="time-pill">${D.show(e.startDate).slice(0, 5)}${e.endDate !== e.startDate ? html`<br>${D.show(e.endDate).slice(0, 5)}` : ''}</div><div class="l-main"><b>${e.title}</b><span>${e.categoryLabel}</span></div>${e.rphRequired ? html`<span class="badge b-teal plain">RPH perlu</span>` : html`<span class="badge b-red plain">Tiada RPH</span>`}</li>`)}</ul>` : UI.empty('Tiada acara', '', 'calendar');
+  const open = (id) => { const e = cal.events.find((x) => x.eventId === id); if (e) eventDialog(e, cal.categories, manage); };
+  el.querySelectorAll('[data-ev]').forEach((b) => b.onclick = () => open(b.dataset.ev));
+  const add = el.querySelector('#add'); if (add) add.onclick = () => eventDialog(null, cal.categories, true);
+  App.icons(el);
+}
+
+function eventDialog(e, categories, manage) {
+  if (!manage) {
+    UI.modal({ title: e.title, body: html`<dl class="kv"><dt>Kategori</dt><dd>${e.categoryLabel}</dd><dt>Tarikh</dt><dd>${D.show(e.startDate)}${e.endDate !== e.startDate ? ' – ' + D.show(e.endDate) : ''}</dd><dt>RPH diperlukan</dt><dd>${e.rphRequired ? 'Ya' : 'Tidak'}</dd><dt>Keterangan</dt><dd style="white-space:pre-wrap">${e.description || '-'}</dd><dt>Dicipta oleh</dt><dd>${e.createdByName || '-'}</dd></dl>` });
+    return;
+  }
+  const cats = Object.keys(categories).map((k) => ({ v: k, l: categories[k].label }));
+  const m = UI.modal({ title: e ? 'Sunting Acara' : 'Tambah Acara Takwim', body: html`<form class="form-grid" novalidate>
+    <div class="field full"><label>Nama acara <span class="req">*</span></label><input class="input" name="title" value="${e ? e.title : ''}" required maxlength="200"><span class="err">Wajib.</span></div>
+    <div class="field"><label>Tarikh mula <span class="req">*</span></label><input type="date" class="input" name="startDate" value="${e ? e.startDate : D.today()}" required></div>
+    <div class="field"><label>Tarikh tamat <span class="req">*</span></label><input type="date" class="input" name="endDate" value="${e ? e.endDate : D.today()}" required></div>
+    <div class="field"><label>Kategori <span class="req">*</span></label><select class="select" name="category" required>${UI.options(cats, 'v', 'l', e ? e.category : 'PUBLIC_HOLIDAY')}</select></div>
+    <div class="field"><label>RPH diperlukan?</label><select class="select" name="rphRequired"><option value="">Ikut kategori</option><option value="true" ${e && e.rphRequired ? raw('selected') : ''}>Ya</option><option value="false" ${e && !e.rphRequired ? raw('selected') : ''}>Tidak (dikecualikan)</option></select></div>
+    <div class="field full"><label>Keterangan</label><textarea class="textarea" name="description" rows="3">${e ? e.description : ''}</textarea></div></form>`,
+    footer: html`${e ? html`<button class="btn btn-danger" data-del style="margin-right:auto">${UI.icon('trash-2')} Padam</button>` : ''}<button class="btn" data-close>Batal</button><button class="btn btn-primary" data-ok>${UI.icon('save')} Simpan</button>` });
+  const f = m.el.querySelector('form');
+  f.startDate.onchange = () => { if (!f.endDate.value || f.endDate.value < f.startDate.value) f.endDate.value = f.startDate.value; };
+  m.el.querySelector('[data-ok]').onclick = (ev) => UI.busy(ev.currentTarget, async () => {
+    if (!UI.validate(f)) return;
+    try { await App.api('calendar.save', Object.assign(UI.formData(f), { eventId: e ? e.eventId : undefined })); m.close(); UI.toast('Acara disimpan. Semua pengguna dimaklumkan.', 'success'); App.route(); }
+    catch (err) { UI.toast(err.message, 'error'); }
+  });
+  const del = m.el.querySelector('[data-del]');
+  if (del) del.onclick = async () => {
+    if (!(await UI.confirm({ title: 'Padam acara', message: `Padam "${e.title}"? Pengiraan RPH dijangka akan dikemas kini.`, confirmText: 'Padam', danger: true }))) return;
+    try { await App.api('calendar.remove', { eventId: e.eventId }); m.close(); UI.toast('Acara dipadam.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+  };
+}
+
+App.register('calendar', { title: 'Takwim Sekolah', perm: 'calendar.view', render: (el, { query }) => calendarPage(el, query, false) });
+App.register('school-calendar', { title: 'Urus Takwim Sekolah', perm: 'calendar.manage', render: (el, { query }) => calendarPage(el, query, true) });
+
+/* ---------------- academic configuration ---------------- */
+App.register('academic', {
+  title: 'Konfigurasi Akademik', perm: ['admin.settings', 'calendar.manage'],
+  async render(el) {
+    const s = App.state.settings;
+    let periods = (s.periods || []).map((p) => p.slice());
+    const draw = () => {
+      el.innerHTML = html`<div class="page-head"><div><h1>Konfigurasi Akademik</h1><p>Hari persekolahan, waktu PdP dan peraturan RPH. Perubahan memberi kesan serta-merta kepada pengiraan RPH dijangka.</p></div>
+        <div class="page-actions"><a class="btn" href="#/school-calendar">${UI.icon('calendar-range')} Urus Cuti & Takwim</a><button class="btn btn-primary" id="save">${UI.icon('save')} Simpan</button></div></div>
+        <div class="grid grid-2">
+          <div class="card"><div class="card-head"><h2>Sesi & Hari Persekolahan</h2></div><div class="card-body stack">
+            <div class="field"><label>Sesi / tahun akademik</label><input class="input" id="year" value="${s.academicYear}"></div>
+            <div class="field"><label>Hari persekolahan</label><div class="row">${D.DAYS.map((n, i) => html`<label class="check"><input type="checkbox" class="wd" value="${i}" ${s.workingDays.includes(i) ? raw('checked') : ''}> ${n}</label>`)}</div><span class="hint">Terengganu: Ahad – Khamis.</span></div>
+            <div class="field"><label>Hari pertama minggu</label><select class="select" id="wsd">${UI.options(D.DAYS.map((n, i) => ({ v: i, l: n })), 'v', 'l', s.weekStartDay)}</select></div>
+          </div></div>
+          <div class="card"><div class="card-head"><h2>Peraturan RPH</h2></div><div class="card-body stack" id="rules"></div></div>
+          <div class="card" style="grid-column:1/-1"><div class="card-head"><h2>Waktu PdP</h2><button class="btn btn-sm" id="addp">${UI.icon('plus')} Tambah waktu</button></div><div class="card-body"><div class="row" id="periods" style="gap:8px">
+            ${periods.map((p, i) => html`<div class="row" style="gap:4px;border:1px solid var(--border);border-radius:9px;padding:4px 6px"><b class="small muted">${i + 1}</b><input type="time" class="input" data-p="${i}" data-k="0" value="${p[0]}" style="width:110px"><span>–</span><input type="time" class="input" data-p="${i}" data-k="1" value="${p[1]}" style="width:110px"><button class="btn btn-sm btn-ghost" data-rm="${i}" aria-label="Buang">${UI.icon('x')}</button></div>`)}</div></div></div>
+        </div>`;
+      el.querySelector('#addp').onclick = () => { const last = periods[periods.length - 1]; periods.push(last ? [last[1], last[1]] : ['07:30', '08:00']); draw(); };
+      el.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => { periods.splice(+b.dataset.rm, 1); draw(); });
+      el.querySelectorAll('[data-p]').forEach((i) => i.onchange = () => { periods[+i.dataset.p][+i.dataset.k] = i.value; });
+      const rules = el.querySelector('#rules');
+      const fields = ['topic', 'contentStandard', 'learningStandard', 'objectives', 'successCriteria', 'setInduction', 'activities', 'closure', 'materials', 'strategies', 'pak21', 'kbat', 'emk', 'assessment', 'differentiation', 'reflection'];
+      rules.innerHTML = html`<div class="field"><label>Tempoh tangguh (hari) sebelum RPH dikira "tidak dihantar"</label><input type="number" min="0" max="14" class="input" id="dl" value="${App.state.settings._deadline ?? 0}"><span class="hint">0 = mesti dihantar sebelum hari PdP berakhir.</span></div>
+        <div class="field"><label>Selang auto-simpan (saat)</label><input type="number" min="10" max="600" class="input" id="as" value="${s.autoSaveSeconds}"></div>
+        <div class="field"><label>Medan wajib sebelum hantar</label><div class="perm-grid">${fields.map((k) => html`<label class="check"><input type="checkbox" class="rf" value="${k}" ${s.requiredFields.includes(k) ? raw('checked') : ''}> ${RPH_LABELS[k] || k}</label>`)}</div></div>`.s;
+      el.querySelector('#save').onclick = (e) => UI.busy(e.currentTarget, async () => {
+        const wd = [...el.querySelectorAll('.wd:checked')].map((c) => c.value);
+        if (!wd.length) return UI.toast('Pilih sekurang-kurangnya satu hari persekolahan.', 'warning');
+        const bad = periods.find((p) => !p[0] || !p[1] || p[1] <= p[0]);
+        if (bad) return UI.toast('Semak waktu PdP: masa tamat mesti selepas masa mula.', 'warning');
+        const values = { 'academic.year': el.querySelector('#year').value, 'academic.workingDays': wd.join(','), 'academic.weekStartDay': el.querySelector('#wsd').value, 'academic.periods': JSON.stringify(periods.sort((a, b) => a[0] < b[0] ? -1 : 1)) };
+        try {
+          await App.api('settings.save', { values });
+          if (App.can('admin.settings')) await App.api('settings.save', { values: { 'rph.deadlineDaysAfter': el.querySelector('#dl').value, 'rph.autoSaveSeconds': el.querySelector('#as').value, 'rph.requiredFields': [...el.querySelectorAll('.rf:checked')].map((c) => c.value).join(',') } });
+          const sess = await App.api('auth.session'); App.state.settings = sess.settings;
+          UI.toast('Konfigurasi akademik disimpan.', 'success');
+        } catch (err) { UI.toast(err.message, 'error'); }
+      });
+      if (!App.can('admin.settings')) rules.innerHTML = html`<p class="muted">Peraturan RPH hanya boleh diubah oleh Super Admin.</p>`.s;
+      App.icons(el);
+    };
+    if (App.can('admin.settings')) { try { const list = await App.api('settings.list'); const dl = list.find((x) => x.key === 'rph.deadlineDaysAfter'); App.state.settings._deadline = dl ? dl.value : 0; } catch (e) { /* ignore */ } }
+    draw();
+  }
+});
+</script>

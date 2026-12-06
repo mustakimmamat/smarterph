@@ -1,0 +1,157 @@
+<script>
+/* ai.js – Gemini assistant UI. All AI calls go through the server (the API key never reaches the browser). */
+
+const AIUI = {
+  status: null,
+  async getStatus(force) { if (!AIUI.status || force) { try { AIUI.status = await App.api('ai.status'); } catch (e) { AIUI.status = { enabled: false, configured: false, features: {} }; } } return AIUI.status; },
+  banner(st, feature) {
+    if (!st.enabled) return html`<div class="alert alert-warning">${UI.icon('power-off')} Ciri AI dinyahaktifkan oleh pentadbir sistem.</div>`;
+    if (!st.configured) return html`<div class="alert alert-warning">${UI.icon('key-round')} Kunci API Gemini belum dikonfigurasi. Hubungi Super Admin (Konfigurasi AI). Integrasi ini belum disambungkan.</div>`;
+    if (feature && st.features && st.features[feature] === false) return html`<div class="alert alert-warning">${UI.icon('power-off')} Ciri ini dinyahaktifkan oleh pentadbir.</div>`;
+    return '';
+  },
+  GEN_ORDER: ['contentStandard', 'learningStandard', 'objectives', 'successCriteria', 'setInduction', 'activities', 'closure', 'strategies', 'materials', 'pak21', 'kbat', 'emk', 'assessment', 'differentiation'],
+  genForm(p) {
+    p = p || {};
+    return html`<form class="form-grid" novalidate>
+      <div class="field"><label>Subjek <span class="req">*</span></label><input class="input" name="subject" value="${p.subject || ''}" required maxlength="100"><span class="err">Wajib.</span></div>
+      <div class="field"><label>Kelas / Tingkatan</label><input class="input" name="className" value="${p.className || ''}" maxlength="60"></div>
+      <div class="field full"><label>Tajuk <span class="req">*</span></label><input class="input" name="topic" value="${p.topic || ''}" required maxlength="300"><span class="err">Wajib.</span></div>
+      <div class="field"><label>Tempoh (minit)</label><input type="number" class="input" name="duration" min="20" max="240" value="${p.duration || 60}"></div>
+      <div class="field"><label>Tahap murid</label><select class="select" name="studentLevel"><option>sederhana</option><option>tinggi</option><option>rendah</option><option>bercampur</option></select></div>
+      <div class="field full"><label>Standard Kandungan</label><textarea class="textarea" name="contentStandard" rows="2" placeholder="Biarkan kosong untuk cadangan AI">${p.contentStandard || ''}</textarea></div>
+      <div class="field full"><label>Standard Pembelajaran</label><textarea class="textarea" name="learningStandard" rows="2" placeholder="Biarkan kosong untuk cadangan AI">${p.learningStandard || ''}</textarea></div>
+      <div class="field full"><label>Arahan tambahan (pilihan)</label><textarea class="textarea" name="instructions" rows="2" maxlength="1000" placeholder="cth. fokus kepada eksperimen berkumpulan"></textarea></div></form>`;
+  },
+  resultHtml(res) {
+    return html`<div class="ai-suggest small">${UI.icon('info')} Draf cadangan AI (${res.model || 'Gemini'}). Semak, sunting dan sahkan kesesuaiannya sebelum digunakan.</div>
+      ${res.warnings && res.warnings.length ? res.warnings.map((w) => html`<div class="alert alert-warning" style="margin-top:8px">${UI.icon('alert-triangle')} ${w}</div>`) : ''}
+      <div class="stack" style="margin-top:12px">${AIUI.GEN_ORDER.filter((k) => res.fields[k]).map((k) => html`<div><div class="small muted" style="font-weight:600">${RPH_LABELS[k] || k}</div><div class="pre-box">${res.fields[k]}</div></div>`)}</div>`;
+  },
+  /** Used by the RPH editor. apply(fields, overwrite) receives editor-ready text. */
+  async generateDialog(prefill, apply) {
+    const st = await AIUI.getStatus(true);
+    const m = UI.modal({ title: 'Jana RPH dengan AI', size: 'lg', body: html`${AIUI.banner(st, 'rph')}<div id="ai-step">${AIUI.genForm(prefill)}</div>`,
+      footer: html`<button class="btn" data-close>Batal</button><button class="btn btn-primary" data-gen ${!st.enabled || !st.configured ? raw('disabled') : ''}>${UI.icon('sparkles')} Jana Cadangan</button>` });
+    const step = m.el.querySelector('#ai-step'), foot = m.el.querySelector('.modal-foot');
+    const run = (btn) => UI.busy(btn, async () => {
+      const f = step.querySelector('form'); if (!UI.validate(f)) return;
+      const params = UI.formData(f); AIUI._last = params;
+      try {
+        const res = await App.api('ai.generateRph', params, { noRetry: true });
+        step.innerHTML = AIUI.resultHtml(res).s;
+        foot.innerHTML = html`<button class="btn" data-back>${UI.icon('arrow-left')} Ubah input</button><span style="flex:1"></span><button class="btn" data-fill>Isi ruangan kosong sahaja</button><button class="btn btn-primary" data-over>${UI.icon('replace')} Guna & ganti semua</button>`.s;
+        foot.querySelector('[data-back]').onclick = () => { step.innerHTML = AIUI.genForm(Object.assign({}, prefill, AIUI._last)).s; resetFoot(); };
+        foot.querySelector('[data-fill]').onclick = () => { apply(res.fields, false); m.close(); };
+        foot.querySelector('[data-over]').onclick = async () => { if (await UI.confirm({ title: 'Ganti kandungan', message: 'Kandungan sedia ada dalam ruangan berkaitan akan digantikan dengan cadangan AI. Teruskan?', confirmText: 'Ganti' })) { apply(res.fields, true); m.close(); } };
+        App.icons(m.el);
+      } catch (err) { UI.toast(err.message, 'error', 6000); }
+    });
+    const resetFoot = () => { foot.innerHTML = html`<button class="btn" data-close2>Batal</button><button class="btn btn-primary" data-gen>${UI.icon('sparkles')} Jana Cadangan</button>`.s; foot.querySelector('[data-close2]').onclick = m.close; foot.querySelector('[data-gen]').onclick = (e) => run(e.currentTarget); App.icons(foot); };
+    foot.querySelector('[data-gen]').onclick = (e) => run(e.currentTarget);
+  },
+  qualityHtml(res) {
+    const R = { BAIK: ['Baik', 'b-green'], SEDERHANA: ['Sederhana', 'b-amber'], PERLU_PENAMBAHBAIKAN: ['Perlu penambahbaikan', 'b-red'] };
+    return html`<div class="row" style="align-items:center;gap:16px;margin-bottom:12px"><div class="score-ring" aria-label="Skor ${res.score} daripada 5"><b>${res.score}</b><span>/5</span></div><p style="margin:0;flex:1">${res.summary}</p></div>
+      <div class="stack">${res.items.map((i) => html`<div class="card" style="box-shadow:none"><div class="card-body"><div class="row" style="justify-content:space-between"><b>${i.aspect}</b><span class="badge ${R[i.rating][1]}">${R[i.rating][0]}</span></div>
+        ${i.comment ? html`<p class="small" style="margin:6px 0 0">${i.comment}</p>` : ''}${i.suggestion ? html`<p class="small" style="margin:6px 0 0;color:#0F766E">${UI.icon('lightbulb')} ${i.suggestion}</p>` : ''}</div></div>`)}</div>
+      <p class="small muted" style="margin-top:12px">${UI.icon('info')} ${res.disclaimer}</p>`;
+  },
+  /** params: {data} (unsaved editor content) or {rphId}. */
+  async qualityDialog(params) {
+    const st = await AIUI.getStatus(true);
+    const m = UI.modal({ title: 'Semakan Kualiti RPH (AI)', size: 'lg', body: html`${AIUI.banner(st, 'quality')}<div id="q-out">${UI.empty('Menganalisis RPH…', 'Ini mungkin mengambil masa 10–30 saat.', 'sparkles')}</div>` });
+    if (!st.enabled || !st.configured) { m.el.querySelector('#q-out').innerHTML = ''; return; }
+    try { const res = await App.api('ai.quality', params, { noRetry: true }); m.el.querySelector('#q-out').innerHTML = AIUI.qualityHtml(res).s; }
+    catch (err) { m.el.querySelector('#q-out').innerHTML = html`<div class="alert alert-danger">${UI.icon('alert-triangle')} ${err.message}</div>`.s; }
+    App.icons(m.el);
+  }
+};
+
+App.register('ai', {
+  title: 'Pembantu AI', perm: 'rph.ai',
+  async render(el, { query }) {
+    const st = await AIUI.getStatus(true);
+    const tab = query.t || 'gen';
+    el.innerHTML = html`<div class="page-head"><div><h1>Pembantu AI</h1><p>Dikuasakan oleh Google Gemini melalui pelayan sekolah. Semua output ialah cadangan – guru bertanggungjawab menyemak dan mengesahkan.</p></div></div>
+      ${AIUI.banner(st)}
+      <div class="tabs">${[['gen', 'sparkles', 'Penjana RPH'], ['refl', 'message-square-quote', 'Penjana Refleksi'], ['quality', 'shield-check', 'Semakan Kualiti'], ['chat', 'messages-square', 'Pembantu Mengajar']].map(([k, i, l]) => html`<button data-t="${k}" class="${k === tab ? 'active' : ''}">${UI.icon(i)} ${l}</button>`)}</div>
+      <div id="pane"></div>`;
+    el.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => App.go('ai?t=' + b.dataset.t));
+    const pane = el.querySelector('#pane');
+    const disabled = !st.enabled || !st.configured;
+    const ms = await App.master();
+    if (tab === 'gen') {
+      pane.innerHTML = html`<div class="grid grid-2"><div class="card"><div class="card-head"><h2>Input</h2></div><div class="card-body" id="f">${AIUI.genForm({ subject: (ms.subjects[0] || {}).name })}</div><div class="card-foot"><button class="btn btn-primary" id="go" ${disabled ? raw('disabled') : ''}>${UI.icon('sparkles')} Jana Cadangan</button></div></div>
+        <div class="card"><div class="card-head"><h2>Cadangan</h2><button class="btn btn-sm hidden" id="copy">${UI.icon('copy')} Salin</button></div><div class="card-body" id="out">${UI.empty('Belum ada cadangan', 'Isi input dan tekan "Jana Cadangan". Untuk terus mengisi RPH, gunakan butang AI dalam editor RPH.', 'sparkles')}</div></div></div>`;
+      let last = null;
+      pane.querySelector('#go').onclick = (e) => UI.busy(e.currentTarget, async () => {
+        const f = pane.querySelector('form'); if (!UI.validate(f)) return;
+        try { last = await App.api('ai.generateRph', UI.formData(f), { noRetry: true }); pane.querySelector('#out').innerHTML = AIUI.resultHtml(last).s; pane.querySelector('#copy').classList.remove('hidden'); App.icons(pane); }
+        catch (err) { UI.toast(err.message, 'error', 6000); }
+      });
+      pane.querySelector('#copy').onclick = () => { if (!last) return; navigator.clipboard.writeText(AIUI.GEN_ORDER.filter((k) => last.fields[k]).map((k) => (RPH_LABELS[k] || k).toUpperCase() + '\n' + last.fields[k]).join('\n\n')).then(() => UI.toast('Disalin ke papan klip.', 'success')).catch(() => UI.toast('Gagal menyalin.', 'error')); };
+    } else if (tab === 'refl') {
+      pane.innerHTML = html`<div class="grid grid-2"><div class="card"><div class="card-head"><h2>Fakta PdP</h2></div><div class="card-body"><form class="form-grid" novalidate>
+        <div class="field full"><label>Tajuk</label><input class="input" name="topic" maxlength="300"></div>
+        <div class="field"><label>Jumlah murid <span class="req">*</span></label><input type="number" class="input" name="studentsTotal" min="0" max="500" required><span class="err">Wajib.</span></div>
+        <div class="field"><label>Murid menguasai objektif <span class="req">*</span></label><input type="number" class="input" name="studentsAchieved" min="0" max="500" required><span class="err">Wajib.</span></div>
+        <div class="field full"><label>Catatan pemerhatian guru</label><textarea class="textarea" name="notes" rows="4" maxlength="2000" placeholder="cth. murid aktif semasa aktiviti kumpulan; 3 murid lemah dalam pengiraan"></textarea><span class="hint">AI hanya menggunakan fakta yang anda berikan. Angka lain akan ditandakan.</span></div></form></div>
+        <div class="card-foot"><button class="btn btn-primary" id="go" ${disabled ? raw('disabled') : ''}>${UI.icon('sparkles')} Jana Refleksi</button></div></div>
+        <div class="card"><div class="card-head"><h2>Draf Refleksi</h2></div><div class="card-body" id="out">${UI.empty('Belum ada draf', 'Untuk menyimpan refleksi ke RPH, buka RPH tersebut dan gunakan bahagian Refleksi.', 'message-square-quote')}</div></div></div>`;
+      pane.querySelector('#go').onclick = (e) => UI.busy(e.currentTarget, async () => {
+        const f = pane.querySelector('form'); if (!UI.validate(f)) return;
+        const d = UI.formData(f); if (+d.studentsAchieved > +d.studentsTotal) return UI.toast('Bilangan murid menguasai melebihi jumlah murid.', 'warning');
+        try {
+          const r = await App.api('ai.reflection', d, { noRetry: true });
+          pane.querySelector('#out').innerHTML = html`<div class="ai-suggest small">${UI.icon('info')} Draf AI berdasarkan input anda.</div>${r.warnings.map((w) => html`<div class="alert alert-warning" style="margin-top:8px">${UI.icon('alert-triangle')} ${w}</div>`)}
+            <div class="small muted" style="font-weight:600;margin-top:12px">Refleksi</div><div class="pre-box">${r.reflection}</div><div class="small muted" style="font-weight:600;margin-top:12px">Tindakan susulan</div><div class="pre-box">${r.followUp || '-'}</div>
+            <p class="small muted">Murid belum menguasai: ${r.studentsNotAchieved}</p>`.s; App.icons(pane);
+        } catch (err) { UI.toast(err.message, 'error', 6000); }
+      });
+    } else if (tab === 'quality') {
+      const list = await App.api('rph.list', { from: D.add(D.today(), -45), to: D.add(D.today(), 14) });
+      const recs = list.rows.filter((r) => r.rphId && r.status !== 'PENDING').reverse();
+      pane.innerHTML = html`<div class="card"><div class="card-body"><div class="filters"><div class="field grow"><label>Pilih RPH (45 hari lepas hingga 14 hari akan datang)</label><select class="select" id="sel">${UI.options(recs, 'rphId', (r) => `${D.show(r.date)} ${r.startTime} • ${r.subjectName} ${r.className} • ${r.topic || '(tiada tajuk)'} [${(STATUS[r.status] || [r.status])[0]}]`, '', recs.length ? undefined : 'Tiada RPH berisi')}</select></div>
+        <div class="field" style="align-self:flex-end"><button class="btn btn-primary" id="go" ${disabled || !recs.length ? raw('disabled') : ''}>${UI.icon('shield-check')} Analisis</button></div></div><div id="out" style="margin-top:12px"></div></div></div>`;
+      pane.querySelector('#go').onclick = (e) => UI.busy(e.currentTarget, async () => {
+        try { const r = await App.api('ai.quality', { rphId: pane.querySelector('#sel').value }, { noRetry: true }); pane.querySelector('#out').innerHTML = AIUI.qualityHtml(r).s; App.icons(pane); }
+        catch (err) { UI.toast(err.message, 'error', 6000); }
+      });
+    } else {
+      const history = AIUI._chat = AIUI._chat || [];
+      const modes = [['free', 'Soalan bebas'], ['activities', 'Idea aktiviti'], ['kbat', 'Soalan KBAT'], ['pak21', 'Aktiviti PAK21'], ['remedial', 'Pemulihan'], ['enrichment', 'Pengayaan'], ['differentiate', 'Pembezaan'], ['materials', 'Cadangan BBM']];
+      pane.innerHTML = html`<div class="grid grid-main"><div class="card"><div class="card-body"><div class="chat" id="chat"></div></div><div class="card-foot" style="display:block">
+          <div class="row" style="gap:6px;margin-bottom:8px;flex-wrap:wrap">${modes.slice(1).map(([k, l]) => html`<button class="chip" data-mode="${k}">${l}</button>`)}</div>
+          <div class="row" style="gap:8px"><textarea class="textarea grow" id="msg" rows="2" maxlength="2000" placeholder="Taip soalan… (Enter untuk hantar, Shift+Enter baris baru)"></textarea><button class="btn btn-primary" id="send" ${disabled ? raw('disabled') : ''} aria-label="Hantar">${UI.icon('send')}</button></div></div></div>
+        <div class="card"><div class="card-head"><h2>Konteks</h2></div><div class="card-body stack">
+          <div class="field"><label>Subjek</label><select class="select" id="c-sub">${UI.options(ms.subjects, 'name', 'name', '', '-')}</select></div>
+          <div class="field"><label>Kelas</label><select class="select" id="c-cls">${UI.options(ms.classes, 'name', 'name', '', '-')}</select></div>
+          <div class="field"><label>Tajuk</label><input class="input" id="c-topic" maxlength="300"></div>
+          <button class="btn btn-sm" id="clear">${UI.icon('eraser')} Kosongkan perbualan</button></div></div></div>`;
+      const chatEl = pane.querySelector('#chat');
+      const draw = () => { chatEl.innerHTML = history.length ? html`${history.map((h) => html`<div class="msg ${h.role === 'ai' ? 'ai' : 'me'}">${h.text}</div>`)}`.s : UI.empty('Mulakan perbualan', 'Pilih jenis bantuan di bawah atau taip soalan anda.', 'messages-square').s; chatEl.scrollTop = chatEl.scrollHeight; App.icons(chatEl); };
+      draw();
+      const send = (mode) => {
+        const msgEl = pane.querySelector('#msg'); const text = msgEl.value.trim();
+        if (!text && mode === 'free') return;
+        const ctx = { subject: pane.querySelector('#c-sub').value, className: pane.querySelector('#c-cls').value, topic: pane.querySelector('#c-topic').value };
+        const label = text || (modes.find((x) => x[0] === mode) || [])[1];
+        const prior = history.slice(-6);
+        history.push({ role: 'me', text: label }); msgEl.value = ''; draw();
+        const btn = pane.querySelector('#send');
+        return UI.busy(btn, async () => {
+          try { const r = await App.api('ai.chat', { mode, message: text, context: ctx, history: prior }, { noRetry: true }); history.push({ role: 'ai', text: r.reply }); }
+          catch (err) { history.push({ role: 'ai', text: '⚠ ' + err.message }); }
+          draw();
+        });
+      };
+      pane.querySelector('#send').onclick = () => send('free');
+      pane.querySelector('#msg').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!disabled) send('free'); } });
+      pane.querySelectorAll('[data-mode]').forEach((b) => b.onclick = () => { if (!disabled) send(b.dataset.mode); });
+      pane.querySelector('#clear').onclick = () => { history.length = 0; draw(); };
+    }
+    App.icons(el);
+  }
+});
+</script>

@@ -1,0 +1,179 @@
+<script>
+/* misc.js – notifications, profile, teaching materials, reflection list, announcements */
+
+/* ---------------- notifications ---------------- */
+App.register('notifications', {
+  title: 'Notifikasi',
+  async render(el, { query }) {
+    const unreadOnly = query.u === '1';
+    const r = await App.api('notifications.list', { limit: 200, unreadOnly });
+    App.setUnread(r.unread);
+    const ICON = { REVIEW: 'clipboard-check', APPROVED: 'badge-check', REVISION: 'undo-2', REMINDER: 'alarm-clock', CALENDAR: 'calendar', ANNOUNCEMENT: 'megaphone', TIMETABLE: 'clock', COMMENT: 'message-circle', SYSTEM: 'info' };
+    el.innerHTML = html`<div class="page-head"><div><h1>Notifikasi</h1><p>${r.unread} belum dibaca</p></div><div class="page-actions">
+      <a class="btn ${unreadOnly ? '' : 'btn-ghost'}" href="#/notifications${unreadOnly ? '' : '?u=1'}">${UI.icon('filter')} ${unreadOnly ? 'Papar semua' : 'Belum dibaca sahaja'}</a>
+      <button class="btn" id="all" ${!r.unread ? raw('disabled') : ''}>${UI.icon('check-check')} Tanda semua dibaca</button></div></div>
+      <div class="card">${r.rows.length ? html`<ul class="list">${r.rows.map((n) => html`<li class="clickable ${n.isRead ? '' : 'unread'}" data-id="${n.notificationId}" data-link="${n.link}">
+        <div class="s-ico ic-${n.isRead ? 'gray' : 'blue'}" style="width:34px;height:34px;border-radius:9px;display:grid;place-items:center">${UI.icon(ICON[n.type] || 'bell')}</div>
+        <div class="l-main"><b class="wrap">${n.title}</b><span style="white-space:pre-wrap">${n.message}</span></div><span class="small muted" style="white-space:nowrap">${D.ago(n.createdAt)}</span></li>`)}</ul>` : UI.empty('Tiada notifikasi', '', 'bell-off')}</div>`;
+    el.querySelectorAll('[data-id]').forEach((li) => li.onclick = async () => {
+      if (li.classList.contains('unread')) { try { const res = await App.api('notifications.markRead', { id: li.dataset.id }, { noRetry: true }); App.setUnread(res.unread); li.classList.remove('unread'); } catch (e) { /* ignore */ } }
+      const link = li.dataset.link; if (link && /^#\//.test(link)) location.hash = link;
+    });
+    el.querySelector('#all').onclick = (e) => UI.busy(e.currentTarget, async () => { const res = await App.api('notifications.markAllRead'); App.setUnread(res.unread); App.route(); });
+  }
+});
+
+/* ---------------- profile ---------------- */
+App.register('profile', {
+  title: 'Tetapan Profil',
+  async render(el) {
+    const u = App.state.user;
+    el.innerHTML = html`<div class="page-head"><div><h1>Tetapan Profil</h1><p>${u.email}</p></div></div>
+      <div class="grid grid-2">
+        <div class="card"><div class="card-head"><h2>Maklumat Peribadi</h2></div><div class="card-body"><form class="stack" id="pf" novalidate>
+          <div class="row" style="gap:14px"><div class="avatar" style="width:56px;height:56px;font-size:18px">${UI.initials(u.name)}</div><div><b>${u.name}</b><div class="small muted">${u.roleName}${u.teacherId ? ' • Guru' : ''}</div></div></div>
+          <div class="field"><label>Nama penuh <span class="req">*</span></label><input class="input" name="name" value="${u.name}" required maxlength="120"><span class="err">Wajib.</span></div>
+          <div class="field"><label>No. telefon</label><input class="input" name="phone" value="${u.phone || ''}" maxlength="30"></div>
+          <div class="field"><label>E-mel</label><input class="input" value="${u.email}" disabled><span class="hint">Hubungi pentadbir untuk menukar e-mel atau peranan.</span></div>
+          <button class="btn btn-primary" style="align-self:flex-start" id="savep">${UI.icon('save')} Simpan</button></form></div></div>
+        <div class="card"><div class="card-head"><h2>Tukar Kata Laluan</h2></div><div class="card-body"><form class="stack" id="pw" novalidate autocomplete="off">
+          <div class="field"><label>Kata laluan semasa</label><input type="password" class="input" name="currentPassword" autocomplete="current-password"><span class="hint">Kosongkan jika akaun anda belum mempunyai kata laluan (log masuk Google sahaja).</span></div>
+          <div class="field"><label>Kata laluan baharu <span class="req">*</span></label><input type="password" class="input" name="newPassword" required minlength="8" autocomplete="new-password"><span class="err">Wajib.</span><span class="hint">Min. 8 aksara dengan huruf dan nombor.</span></div>
+          <div class="field"><label>Sahkan kata laluan baharu <span class="req">*</span></label><input type="password" class="input" name="confirm" required autocomplete="new-password"><span class="err">Wajib.</span></div>
+          <button class="btn btn-primary" style="align-self:flex-start" id="savepw">${UI.icon('key-round')} Tukar Kata Laluan</button></form></div></div>
+        ${App.can('approval.sign') ? html`<div class="card"><div class="card-head"><h2>Tandatangan Digital</h2></div><div class="card-body"><p class="small">${u.hasSignature ? 'Tandatangan telah dimuat naik.' : 'Belum ada tandatangan.'}</p><a class="btn" href="#/approval">${UI.icon('pen-tool')} Urus tandatangan</a></div></div>` : ''}
+      </div>`;
+    el.querySelector('#savep').onclick = (e) => { e.preventDefault(); UI.busy(e.currentTarget, async () => {
+      const f = el.querySelector('#pf'); if (!UI.validate(f)) return;
+      try { const s = await App.api('profile.update', UI.formData(f)); App.state.user = s.user; UI.toast('Profil dikemas kini.', 'success'); const m = document.querySelector('.user-chip .meta b'); if (m) m.textContent = s.user.name; }
+      catch (err) { UI.toast(err.message, 'error'); }
+    }); };
+    el.querySelector('#savepw').onclick = (e) => { e.preventDefault(); UI.busy(e.currentTarget, async () => {
+      const f = el.querySelector('#pw'); if (!UI.validate(f)) return;
+      const d = UI.formData(f);
+      if (d.newPassword !== d.confirm) return UI.toast('Pengesahan kata laluan tidak sepadan.', 'warning');
+      if (d.newPassword.length < 8 || !/[A-Za-z]/.test(d.newPassword) || !/\d/.test(d.newPassword)) return UI.toast('Kata laluan mesti sekurang-kurangnya 8 aksara dengan huruf dan nombor.', 'warning');
+      try { await App.api('auth.changePassword', { currentPassword: d.currentPassword, newPassword: d.newPassword }); f.reset(); UI.toast('Kata laluan ditukar.', 'success'); }
+      catch (err) { UI.toast(err.message, 'error'); }
+    }); };
+  }
+});
+
+/* ---------------- teaching materials ---------------- */
+App.register('materials', {
+  title: 'Bahan PdP', perm: 'materials.own',
+  async render(el) {
+    const [rows, ms] = await Promise.all([App.api('materials.list'), App.master()]);
+    el.innerHTML = html`<div class="page-head"><div><h1>Bahan PdP</h1><p>Simpan fail atau pautan bahan pengajaran (disimpan dalam Google Drive sekolah).</p></div><div class="page-actions"><button class="btn btn-primary" id="add">${UI.icon('upload')} Tambah Bahan</button></div></div>
+      <div class="card"><div class="card-body"><div class="filters"><div class="field"><label>Subjek</label><select class="select" id="fs">${UI.options(ms.subjects, 'subjectId', 'name', '', 'Semua subjek')}</select></div></div></div><div id="tbl"></div></div>`;
+    const t = UI.table(el.querySelector('#tbl'), { rows, search: true, searchKeys: ['title', 'description', 'fileName', 'subjectName'], empty: UI.empty('Tiada bahan PdP', 'Muat naik lembaran kerja, slaid atau pautan video.', 'folder-open'), columns: [
+      { key: 'title', label: 'Tajuk', render: (m) => html`<b>${m.title}</b>${m.description ? html`<div class="small muted">${m.description}</div>` : ''}` },
+      { key: 'subjectName', label: 'Subjek / Kelas', render: (m) => html`${m.subjectName || '-'}<div class="small muted">${m.className}</div>` },
+      { key: 'fileName', label: 'Fail / Pautan', render: (m) => m.fileName ? html`${UI.icon('file')} ${m.fileName}` : m.link ? html`${UI.icon('link')} <span class="small">${m.link.slice(0, 50)}</span>` : '-' },
+      { key: 'createdAt', label: 'Dimuat naik', render: (m) => D.showDT(m.createdAt) },
+      { label: '', sortable: false, render: (m) => html`<div class="row" style="gap:4px;justify-content:flex-end;flex-wrap:nowrap"><button class="btn btn-sm" data-open="${m.materialId}" aria-label="Buka">${UI.icon(m.fileId ? 'download' : 'external-link')}</button><button class="btn btn-sm btn-ghost" data-del="${m.materialId}" aria-label="Padam">${UI.icon('trash-2')}</button></div>` }] });
+    const bind = (view, tw) => {
+      tw.querySelectorAll('[data-open]').forEach((b) => b.onclick = (e) => UI.busy(e.currentTarget, async () => {
+        const m = rows.find((x) => x.materialId === b.dataset.open);
+        if (!m.fileId && m.link) return window.open(m.link, '_blank', 'noopener');
+        try { const f = await App.api('materials.download', { materialId: m.materialId }); if (f.link) window.open(f.link, '_blank', 'noopener'); else UI.download(f.base64, f.name, f.mimeType); } catch (err) { UI.toast(err.message, 'error'); }
+      }));
+      tw.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
+        const m = rows.find((x) => x.materialId === b.dataset.del);
+        if (!(await UI.confirm({ title: 'Padam bahan', message: `Padam "${m.title}"? Fail akan dipindahkan ke tong sampah Drive.`, confirmText: 'Padam', danger: true }))) return;
+        try { await App.api('materials.remove', { materialId: m.materialId }); UI.toast('Bahan dipadam.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+      });
+    };
+    t.onDraw = bind; t.update(rows);
+    el.querySelector('#fs').onchange = (e) => t.update(rows.filter((m) => !e.target.value || m.subjectId === e.target.value));
+    el.querySelector('#add').onclick = () => materialDialog(ms);
+  }
+});
+
+function materialDialog(ms, preset) {
+  preset = preset || {};
+  const m = UI.modal({ title: 'Tambah Bahan PdP', body: html`<form class="form-grid" novalidate>
+    <div class="field full"><label>Tajuk <span class="req">*</span></label><input class="input" name="title" required maxlength="200"><span class="err">Wajib.</span></div>
+    <div class="field"><label>Subjek</label><select class="select" name="subjectId">${UI.options(ms.subjects, 'subjectId', 'name', preset.subjectId || '', '-')}</select></div>
+    <div class="field"><label>Kelas</label><select class="select" name="classId">${UI.options(ms.classes, 'classId', 'name', preset.classId || '', '-')}</select></div>
+    <div class="field full"><label>Keterangan</label><textarea class="textarea" name="description" rows="2" maxlength="1000"></textarea></div>
+    <div class="field full"><label>Fail (maks. 10 MB)</label><input type="file" class="input" id="file"></div>
+    <div class="field full"><label>atau Pautan (https://…)</label><input type="url" class="input" name="link" placeholder="https://" maxlength="500"></div></form>`,
+    footer: html`<button class="btn" data-close>Batal</button><button class="btn btn-primary" data-ok>${UI.icon('save')} Simpan</button>` });
+  const f = m.el.querySelector('form');
+  m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+    if (!UI.validate(f)) return;
+    const d = Object.assign(UI.formData(f), { rphId: preset.rphId || '' });
+    const file = m.el.querySelector('#file').files[0];
+    if (!file && !d.link) return UI.toast('Sila pilih fail atau masukkan pautan.', 'warning');
+    if (d.link && !/^https?:\/\//i.test(d.link)) return UI.toast('Pautan mesti bermula dengan http:// atau https://', 'warning');
+    try { if (file) d.file = await UI.readFile(file, 10); await App.api('materials.save', d); m.close(); UI.toast('Bahan disimpan.', 'success'); App.route(); }
+    catch (err) { UI.toast(err.message, 'error'); }
+  });
+}
+
+/* ---------------- reflection (PdP that has passed without a reflection) ---------------- */
+App.register('reflection', {
+  title: 'Refleksi PdP', perm: 'rph.own',
+  async render(el, { query }) {
+    const days = +query.d || 30;
+    const today = D.today();
+    const r = await App.api('rph.list', { from: D.add(today, -days), to: today });
+    const past = r.rows.filter((x) => x.rphId && x.status !== 'PENDING' && (x.date < today || (x.date === today && x.endTime <= D.nowHm())));
+    const pending = past.filter((x) => !x.hasReflection && !x.reflection);
+    const done = past.filter((x) => x.hasReflection || x.reflection);
+    el.innerHTML = html`<div class="page-head"><div><h1>Refleksi PdP</h1><p>RPH yang PdP-nya telah berlangsung. Refleksi boleh diisi walaupun RPH telah dihantar atau diluluskan.</p></div>
+      <div class="page-actions"><select class="select" id="d" style="width:auto">${UI.options([{ v: 7, l: '7 hari lepas' }, { v: 30, l: '30 hari lepas' }, { v: 90, l: '90 hari lepas' }], 'v', 'l', days)}</select></div></div>
+      <div class="stats">${Stat('message-square-dashed', 'ic-amber', pending.length, 'Belum ada refleksi')}${Stat('message-square-quote', 'ic-teal', done.length, 'Refleksi lengkap')}${Stat('percent', 'ic-blue', past.length ? Math.round(done.length / past.length * 100) + '%' : '-', 'Kadar refleksi')}</div>
+      <div class="tabs"><button class="active" data-t="p">Belum ada refleksi (${pending.length})</button><button data-t="d">Lengkap (${done.length})</button></div><div class="card" id="tbl"></div>`;
+    const cols = [{ key: 'date', label: 'Tarikh', render: (x) => html`${D.show(x.date)}<div class="small muted">${x.day} ${x.startTime}–${x.endTime}</div>` },
+      { key: 'subjectName', label: 'Subjek / Kelas', render: (x) => html`${x.subjectName}<div class="small muted">${x.className}</div>` }, { key: 'topic', label: 'Tajuk' }, { key: 'status', label: 'Status RPH', render: (x) => UI.status(x.status) },
+      { label: '', sortable: false, render: () => html`<span class="btn btn-sm">${UI.icon('pencil')} Isi refleksi</span>` }];
+    const t = UI.table(el.querySelector('#tbl'), { rows: pending, columns: cols, search: true, onRow: (x) => App.go('rph/' + x.rphId + '?tab=reflection'), empty: UI.empty('Semua refleksi lengkap', 'Tiada PdP lepas tanpa refleksi dalam tempoh ini.', 'party-popper') });
+    el.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => { el.querySelectorAll('[data-t]').forEach((x) => x.classList.toggle('active', x === b)); t.update(b.dataset.t === 'p' ? pending : done); });
+    el.querySelector('#d').onchange = (e) => App.go('reflection?d=' + e.target.value);
+  }
+});
+
+/* ---------------- announcements (management) ---------------- */
+App.register('announcements', {
+  title: 'Pengumuman', perm: 'announcements.manage',
+  async render(el) {
+    const [rows, rolesRes] = await Promise.all([App.api('announcements.list', { all: true }), App.api('roles.list').catch(() => ({ roles: [] }))]);
+    const roles = rolesRes.roles;
+    const ST = { PUBLISHED: ['Diterbitkan', 'b-green'], DRAFT: ['Draf', 'b-gray'], ARCHIVED: ['Diarkibkan', 'b-gray'] };
+    el.innerHTML = html`<div class="page-head"><div><h1>Pengumuman</h1><p>Pengumuman diterbitkan dipaparkan pada papan pemuka dan dihantar sebagai notifikasi kepada kumpulan sasaran.</p></div><div class="page-actions"><button class="btn btn-primary" id="add">${UI.icon('megaphone')} Pengumuman Baharu</button></div></div><div class="card" id="tbl"></div>`;
+    UI.table(el.querySelector('#tbl'), { rows, search: true, onRow: (a) => annDialog(a, roles), empty: UI.empty('Tiada pengumuman', '', 'megaphone'), columns: [
+      { key: 'title', label: 'Tajuk', render: (a) => html`<b>${a.title}</b>${a.priority === 'HIGH' ? html` <span class="badge b-red plain">Penting</span>` : ''}<div class="small muted">${String(a.content || '').slice(0, 90)}</div>` },
+      { key: 'targetRoles', label: 'Sasaran', render: (a) => !a.targetRoles || !a.targetRoles.length || a.targetRoles.includes('ALL') ? 'Semua' : a.targetRoles.map((r) => App.lookup(roles, 'roleId', r) || r).join(', ') },
+      { key: 'publishedAt', label: 'Diterbitkan', render: (a) => a.publishedAt ? D.showDT(a.publishedAt) : '-' }, { key: 'expiresAt', label: 'Tamat', render: (a) => a.expiresAt ? D.show(a.expiresAt) : '-' },
+      { key: 'status', label: 'Status', render: (a) => html`<span class="badge ${(ST[a.status] || ['', 'b-gray'])[1]}">${(ST[a.status] || [a.status])[0]}</span>` }] });
+    el.querySelector('#add').onclick = () => annDialog(null, roles);
+  }
+});
+
+function annDialog(a, roles) {
+  const targets = (a && a.targetRoles) || [];
+  const m = UI.modal({ title: a ? 'Sunting Pengumuman' : 'Pengumuman Baharu', size: 'lg', body: html`<form class="form-grid" novalidate>
+    <div class="field full"><label>Tajuk <span class="req">*</span></label><input class="input" name="title" value="${a ? a.title : ''}" required maxlength="200"><span class="err">Wajib.</span></div>
+    <div class="field full"><label>Kandungan <span class="req">*</span></label><textarea class="textarea" name="content" rows="6" required maxlength="5000">${a ? a.content : ''}</textarea><span class="err">Wajib.</span></div>
+    <div class="field"><label>Keutamaan</label><select class="select" name="priority"><option value="NORMAL">Biasa</option><option value="HIGH" ${a && a.priority === 'HIGH' ? raw('selected') : ''}>Penting</option></select></div>
+    <div class="field"><label>Tarikh tamat (pilihan)</label><input type="date" class="input" name="expiresAt" value="${a ? a.expiresAt : ''}"></div>
+    <div class="field"><label>Status</label><select class="select" name="status"><option value="PUBLISHED">Terbitkan</option><option value="DRAFT" ${a && a.status === 'DRAFT' ? raw('selected') : ''}>Draf</option></select></div>
+    <div class="field full"><label>Sasaran</label><label class="check"><input type="checkbox" id="all" ${!targets.length || targets.includes('ALL') ? raw('checked') : ''}> Semua pengguna</label>
+      <div class="perm-grid ${!targets.length || targets.includes('ALL') ? 'hidden' : ''}" id="rl">${roles.map((r) => html`<label class="check"><input type="checkbox" class="tr" value="${r.roleId}" ${targets.includes(r.roleId) ? raw('checked') : ''}> ${r.name}</label>`)}</div></div></form>`,
+    footer: html`${a && a.status !== 'ARCHIVED' ? html`<button class="btn btn-danger" data-arch style="margin-right:auto">${UI.icon('archive')} Arkibkan</button>` : ''}<button class="btn" data-close>Batal</button><button class="btn btn-primary" data-ok>${UI.icon('send')} Simpan</button>` });
+  const f = m.el.querySelector('form'), all = m.el.querySelector('#all');
+  all.onchange = () => m.el.querySelector('#rl').classList.toggle('hidden', all.checked);
+  m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+    if (!UI.validate(f)) return;
+    const d = UI.formData(f);
+    d.targetRoles = all.checked ? 'ALL' : [...m.el.querySelectorAll('.tr:checked')].map((c) => c.value).join(',');
+    if (!all.checked && !d.targetRoles) return UI.toast('Pilih sekurang-kurangnya satu peranan sasaran.', 'warning');
+    if (a) d.announcementId = a.announcementId;
+    try { await App.api('announcements.save', d); m.close(); UI.toast(d.status === 'PUBLISHED' ? 'Pengumuman diterbitkan dan notifikasi dihantar.' : 'Draf disimpan.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+  });
+  const ar = m.el.querySelector('[data-arch]');
+  if (ar) ar.onclick = async () => { if (!(await UI.confirm({ title: 'Arkibkan', message: 'Arkibkan pengumuman ini? Ia tidak lagi dipaparkan kepada pengguna.', confirmText: 'Arkibkan', danger: true }))) return; try { await App.api('announcements.remove', { announcementId: a.announcementId }); m.close(); UI.toast('Diarkibkan.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); } };
+}
+</script>

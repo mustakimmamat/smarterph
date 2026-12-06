@@ -1,0 +1,153 @@
+# SMART eRPH AI – SM Sains Setiu
+
+A daily lesson plan (Rancangan Pengajaran Harian, RPH) management system for SM Sains Setiu. It runs as a **Google Apps Script** web app with **Google Sheets** as the database, **Google Drive** for files and **Google Gemini** (server-side only) for AI assistance. The UI is in Bahasa Melayu. Dates display as DD/MM/YYYY with 24-hour time, in the Asia/Kuala_Lumpur timezone.
+
+| Document | Purpose |
+|---|---|
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Step-by-step deployment to Google Apps Script |
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Environment configuration: Script Properties, settings, roles, AI, e-mail, calendar, triggers |
+| [docs/DATABASE.md](docs/DATABASE.md) | Database schema (22 tables), keys, types and conventions |
+| [docs/TESTING_CHECKLIST.md](docs/TESTING_CHECKLIST.md) | Automated test coverage and the manual UAT checklist for the live deployment |
+| [DEVELOPMENT_PLAN.md](DEVELOPMENT_PLAN.md) | Architecture, phases, GAS limitations and the solutions used |
+
+---
+
+## 1. Feature status (honest summary)
+
+✅ means implemented **and** covered by automated tests, run against the real backend code in a GAS emulator, plus the browser UI smoke test.
+🔌 means implemented, but needs credentials or a live Google environment before it can be verified end-to-end. These have **not** been verified against real Google services yet.
+
+| Area | Status | Notes |
+|---|---|---|
+| Login with password (salted, iterated SHA-256), login throttling, 6-hour sessions | ✅ | |
+| Google sign-in (`Session.getActiveUser`) | 🔌 | Works only when the web app is deployed *within the school's Google Workspace domain*. See DEPLOYMENT §5. |
+| First-run setup that creates the Super Admin | ✅ | |
+| RBAC: 9 roles, 27 permissions, all checked server-side; review scope by department, panel or assignment; no self-review | ✅ | |
+| Teacher portal (dashboard, RPH, RPH calendar, timetable, AI, reflection, materials, calendar, reports, notifications, profile) | ✅ | |
+| Management portal (dashboard with 7 charts, review, teacher/department/panel monitoring, calendar, announcements, reports, review history, digital approval) | ✅ | |
+| Super Admin portal (users and CSV import, roles, reviewer assignments, timetables, master data, academic config, system config, AI config, audit, database, backup) | ✅ | |
+| RPH editor: 31 fields, validation, autosave, versions/restore, copy, submit/resubmit, print | ✅ | |
+| RPH PDF (`HtmlBlob.getAs('application/pdf')`) | 🔌 | The HTML is generated and tested. PDF conversion itself only runs on Google's servers. |
+| Timetable: manual entry, conflict detection, CSV upload (list and grid layouts) with a verification step | ✅ | |
+| Timetable: Excel upload | 🔌 | Needs the **Drive advanced service (v3)**, already declared in `appsscript.json`. |
+| Timetable: image/PDF extraction (Gemini vision) with human verification | 🔌 | Needs a Gemini API key. Parsing and validation are tested with mocked responses. |
+| Automatic RPH generation that skips holidays and no-PdP days, with no duplicates | ✅ | |
+| School calendar with 9 categories and an `rphRequired` rule | ✅ | |
+| Google Calendar sync (optional) | 🔌 | Off by default. Needs a calendar ID and calendar scope consent. |
+| Review workflow (DRAFT → SUBMITTED → UNDER_REVIEW → APPROVED / REVISION_REQUIRED), append-only history, stale-version guard, bulk approve | ✅ | |
+| Digital signature (upload or draw), embedded in the PDF of approved RPHs | ✅ / 🔌 | Storage and embedding are tested. The final PDF needs the live server. |
+| AI: RPH generator, reflection generator (grounding check flags invented numbers), quality checker (suggestions only), teaching-assistant chat | 🔌 | Needs a Gemini API key. Prompts, JSON validation, retry/backoff, quota, feature toggles and logging are all tested with mocked Gemini responses. |
+| Reports: 8 types, CSV export | ✅ | |
+| Reports: PDF and Excel export | 🔌 | Excel goes through a temporary Google Sheet and the Drive export endpoint, so it needs the live server. |
+| In-app notifications, announcements, daily reminders | ✅ | |
+| E-mail notifications (MailApp) | 🔌 | Off by default (`notifications.emailEnabled`). |
+| Time-driven triggers (daily reminder, weekly backup) | 🔌 | Install from *Konfigurasi Sistem → Pasang tugasan*. |
+| Backup (Drive copy) / restore with a safety backup; review history and audit log are never overwritten | ✅ / 🔌 | Logic is tested with mocks. The real Drive copy needs the live server. |
+| Audit trail (append-only, secrets redacted) | ✅ | |
+| Responsive UI at desktop (1440), tablet (820) and mobile (390) | ✅ | Screenshot smoke test, no horizontal overflow. |
+
+**No fake data in production.** Every figure is computed from the database. Demo data exists only in the local dev server (`--demo`) and is clearly marked "Demo". Simulated AI answers (`--fake-ai`) are labelled `[SIMULASI]` and are never part of the deployed code.
+
+---
+
+## 2. Architecture
+
+```
+Browser (HTML5 / CSS / vanilla JS, Chart.js, Lucide)
+   │  google.script.run.api(JSON)      ← the single entry point
+   ▼
+Code.gs  api() → Router.gs (route table: permission per action)
+   │             └─ Auth.resolve(token) → Auth.assert(permission)
+   ▼
+Services: Auth · Users/Scope · MasterData · Timetable/Scheduler · Calendar · Compliance · RPH/Materials
+          Review · Dashboard/Monitoring · Reports · AI (Gemini) · Notify/Announcements · Admin/Backup · Audit · Settings · Files (Drive)
+   ▼
+DatabaseService (DB): header-mapped Google Sheets, typed (de)serialisation, LockService, batch I/O
+```
+
+- **Security model**
+  - Every request carries a session token. The server re-validates the user and their status on every call.
+  - Permissions are checked per route, and services also apply record-level checks (ownership, review scope, workflow state).
+  - Frontend button-hiding is cosmetic only.
+- **API key**
+  - Lives only in Script Properties and is sent in the `x-goog-api-key` header from the server.
+  - It never appears in HTML, JS, logs or audit entries.
+- **XSS**
+  - All UI rendering goes through an auto-escaping `html` tagged template.
+  - Report and PDF HTML is escaped server-side.
+- **Spreadsheet formula injection**: neutralised on write.
+
+### Repository layout
+
+```
+src/                     ← pushed to Apps Script by clasp (rootDir)
+  appsscript.json        manifest (timezone, V8, scopes, Drive v3, web app)
+  Config.js              constants, roles, permissions, settings, SCHEMA (loads first)
+  Code.js                doGet, include, api, editor helpers, trigger jobs
+  backend/*.js           services (see above)
+  frontend/index.html    shell + includes
+  frontend/login.html    auth templates
+  frontend/css/*.html    styles
+  frontend/js/*.html     app core + one file per module
+tests/                   GAS emulator, backend test suites, UI smoke test
+tools/                   local dev server, demo seed, simulated AI
+docs/                    configuration, database, testing checklist
+```
+
+---
+
+## 3. Local development (no Google account needed)
+
+Requires Node 18+. Chromium and Playwright are needed for the UI test.
+
+```bash
+npm install
+```
+
+```bash
+npm test                 # 152 backend tests (all 6 phases) in the GAS emulator
+```
+
+```bash
+npm run ui-test          # starts the dev server with demo data and runs a 72-check browser smoke test + screenshots
+```
+
+```bash
+node tools/devserver.js --demo --fake-ai --port 8080
+```
+
+Then open http://localhost:8080. Demo accounts (password `Demo1234`):
+
+| E-mail | Role |
+|---|---|
+| admin@demo.sekolah.my | Super Admin |
+| pk@demo.sekolah.my | PK Pentadbiran |
+| kamal@demo.sekolah.my | Ketua Panitia |
+| aminah@demo.sekolah.my | Teacher |
+
+Without `--demo`, the dev server starts empty and shows the first-run setup screen, just like a fresh deployment.
+
+---
+
+## 4. Deploying
+
+See **[DEPLOYMENT.md](DEPLOYMENT.md)**. In short:
+
+1. Create a Google Sheet.
+2. Push `src/` with clasp.
+3. Set `SPREADSHEET_ID`.
+4. Run `initializeDatabase`.
+5. Deploy the web app.
+6. Open it and create the Super Admin.
+7. Add the Gemini key in *Konfigurasi AI*.
+
+---
+
+## 5. Known limitations
+
+These are inherent to Apps Script and Sheets, with mitigations in DEVELOPMENT_PLAN.md.
+
+- **Execution time**: 6 minutes per call. Bulk operations are bounded (for example, RPH generation is limited to 120 days per call, and bulk approve to 100 records).
+- **Throughput**: Sheets is not a high-concurrency database. Writes are serialised with `LockService`, which suits a single school of up to about 150 staff. Archive each academic year to keep sheets small (see docs/DATABASE.md).
+- **Quotas**: `google.script.run` payloads are limited to roughly 50 MB, and uploads are capped at 10 MB in this app. MailApp and UrlFetch have daily quotas.
+- **Native date pickers**: these follow the browser's locale. All dates rendered by the app itself use DD/MM/YYYY.

@@ -1,0 +1,372 @@
+<script>
+/* admin.js – Super Admin portal: users, roles, reviewers, master data, settings, AI config, audit, database, backup.
+ * Every action here is re-authorised on the server; hiding UI is not the security boundary. */
+
+/* ---------------- users ---------------- */
+App.register('users', {
+  title: 'Pengurusan Pengguna', perm: 'admin.users',
+  async render(el) {
+    const [users, rolesRes, ms] = await Promise.all([App.api('users.list'), App.api('roles.list'), App.master(true)]);
+    const roles = rolesRes.roles;
+    el.innerHTML = html`<div class="page-head"><div><h1>Pengurusan Pengguna</h1><p>${users.length} pengguna • ${users.filter((u) => u.status === 'ACTIVE').length} aktif</p></div>
+      <div class="page-actions"><button class="btn" id="imp">${UI.icon('upload')} Import CSV</button><button class="btn" id="csv">${UI.icon('file-spreadsheet')} Eksport</button><button class="btn btn-primary" id="add">${UI.icon('user-plus')} Tambah Pengguna</button></div></div>
+      <div class="card"><div class="card-body"><div class="filters"><div class="field"><label>Peranan</label><select class="select" id="fr">${UI.options(roles, 'roleId', 'name', '', 'Semua peranan')}</select></div>
+      <div class="field"><label>Status</label><select class="select" id="fs"><option value="">Semua</option><option value="ACTIVE">Aktif</option><option value="INACTIVE">Tidak aktif</option></select></div></div></div><div id="tbl"></div></div>`;
+    const cols = [
+      { key: 'name', label: 'Nama', render: (u) => html`<div class="row" style="gap:10px;flex-wrap:nowrap"><div class="avatar sm">${UI.initials(u.name)}</div><div><b>${u.name}</b><div class="small muted">${u.email}</div></div></div>` },
+      { key: 'roleName', label: 'Peranan' }, { key: 'departmentName', label: 'Bidang / Panitia', render: (u) => html`${u.departmentName || '-'}<div class="small muted">${u.panelName}</div>` },
+      { key: 'staffNo', label: 'No. Staf' }, { key: 'lastLoginAt', label: 'Log masuk terakhir', render: (u) => u.lastLoginAt ? D.showDT(u.lastLoginAt) : html`<span class="muted">Belum</span>` },
+      { key: 'status', label: 'Status', render: (u) => html`<span class="badge ${u.status === 'ACTIVE' ? 'b-green' : 'b-gray'}">${u.status === 'ACTIVE' ? 'Aktif' : 'Tidak aktif'}</span>` }
+    ];
+    const t = UI.table(el.querySelector('#tbl'), { rows: users, columns: cols, search: true, searchKeys: ['name', 'email', 'staffNo', 'roleName'], pageSize: 20, onRow: (u) => userDialog(u, roles, ms) });
+    const filter = () => { const r = el.querySelector('#fr').value, s = el.querySelector('#fs').value; t.update(users.filter((u) => (!r || u.roleId === r) && (!s || u.status === s))); };
+    el.querySelector('#fr').onchange = filter; el.querySelector('#fs').onchange = filter;
+    el.querySelector('#add').onclick = () => userDialog(null, roles, ms);
+    el.querySelector('#imp').onclick = () => importUsersDialog();
+    el.querySelector('#csv').onclick = () => UI.downloadCsv([{ key: 'name', label: 'Nama' }, { key: 'email', label: 'E-mel' }, { key: 'roleName', label: 'Peranan' }, { key: 'staffNo', label: 'No. Staf' }, { key: 'departmentName', label: 'Bidang' }, { key: 'panelName', label: 'Panitia' }, { key: 'status', label: 'Status' }], t.filtered(), 'pengguna.csv');
+  }
+});
+
+function userDialog(u, roles, ms) {
+  const me = App.state.user.userId === (u && u.userId);
+  const subj = (u && u.subjectIds) || [];
+  const m = UI.modal({ title: u ? 'Sunting Pengguna' : 'Tambah Pengguna', size: 'lg', body: html`<form class="form-grid" novalidate autocomplete="off">
+    <div class="field"><label>Nama penuh <span class="req">*</span></label><input class="input" name="name" value="${u ? u.name : ''}" required maxlength="120"><span class="err">Wajib.</span></div>
+    <div class="field"><label>E-mel <span class="req">*</span></label><input type="email" class="input" name="email" value="${u ? u.email : ''}" required><span class="err">E-mel tidak sah.</span><span class="hint">Untuk log masuk Google, gunakan e-mel akaun Google/DELIMa.</span></div>
+    <div class="field"><label>Peranan <span class="req">*</span></label><select class="select" name="roleId" required ${me ? raw('disabled') : ''}>${UI.options(roles, 'roleId', 'name', u ? u.roleId : 'TEACHER')}</select>${me ? html`<span class="hint">Anda tidak boleh menukar peranan sendiri.</span>` : ''}</div>
+    <div class="field"><label>Status</label><select class="select" name="status" ${me ? raw('disabled') : ''}><option value="ACTIVE">Aktif</option><option value="INACTIVE" ${u && u.status === 'INACTIVE' ? raw('selected') : ''}>Tidak aktif</option></select></div>
+    <div class="field"><label>No. telefon</label><input class="input" name="phone" value="${u ? u.phone : ''}" maxlength="30"></div>
+    <div class="field"><label>${u ? 'Kata laluan baharu (pilihan)' : 'Kata laluan (pilihan)'}</label><input type="password" class="input" name="password" autocomplete="new-password" minlength="8"><span class="hint">Min. 8 aksara dengan huruf & nombor. Kosongkan jika guna log masuk Google sahaja.</span></div>
+    <div class="field full"><label class="check"><input type="checkbox" name="isTeacher" ${!u || u.isTeacher ? raw('checked') : ''}> Pengguna ini ialah guru (mempunyai jadual waktu & RPH)</label></div>
+    <div class="field"><label>No. staf</label><input class="input" name="staffNo" value="${u ? u.staffNo : ''}" maxlength="30"></div>
+    <div class="field"><label>Jawatan</label><input class="input" name="position" value="${u ? u.position : ''}" maxlength="80" placeholder="cth. Guru Akademik Biasa"></div>
+    <div class="field"><label>Bidang</label><select class="select" name="departmentId">${UI.options(ms.departments, 'departmentId', 'name', u ? u.departmentId : '', '-')}</select></div>
+    <div class="field"><label>Panitia</label><select class="select" name="panelId">${UI.options(ms.panels, 'panelId', 'name', u ? u.panelId : '', '-')}</select></div>
+    <div class="field full"><label>Subjek diajar</label><div class="perm-grid">${ms.subjects.map((s) => html`<label class="check"><input type="checkbox" class="subj" value="${s.subjectId}" ${subj.includes(s.subjectId) ? raw('checked') : ''}> ${s.name}</label>`)}</div></div></form>`,
+    footer: html`${u ? html`<button class="btn" data-reset style="margin-right:auto">${UI.icon('key-round')} Set semula kata laluan</button>` : ''}<button class="btn" data-close>Batal</button><button class="btn btn-primary" data-ok>${UI.icon('save')} Simpan</button>` });
+  const f = m.el.querySelector('form');
+  m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+    if (!UI.validate(f)) return;
+    const d = UI.formData(f);
+    if (d.password && (d.password.length < 8 || !/[A-Za-z]/.test(d.password) || !/\d/.test(d.password))) return UI.toast('Kata laluan mesti sekurang-kurangnya 8 aksara dengan huruf dan nombor.', 'warning');
+    d.subjectIds = [...f.querySelectorAll('.subj:checked')].map((c) => c.value).join(',');
+    if (u) { d.userId = u.userId; if (me) { d.roleId = u.roleId; d.status = u.status; } }
+    try { await App.api('users.save', d); m.close(); UI.toast('Pengguna disimpan.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+  });
+  const rs = m.el.querySelector('[data-reset]');
+  if (rs) rs.onclick = async () => {
+    const pw = await UI.prompt({ title: 'Set semula kata laluan', label: `Kata laluan baharu untuk ${u.name} (min. 8 aksara, huruf & nombor)`, required: true, confirmText: 'Set semula' });
+    if (!pw) return;
+    try { await App.api('users.resetPassword', { userId: u.userId, password: pw }); UI.toast('Kata laluan ditetapkan semula. Maklumkan pengguna secara selamat.', 'success'); } catch (err) { UI.toast(err.message, 'error'); }
+  };
+}
+
+function importUsersDialog() {
+  const tpl = 'name,email,roleId,staffNo,departmentCode,panelCode,password\nCikgu Contoh,contoh@moe-dl.edu.my,TEACHER,S0001,SAINS,FIZ,\n';
+  const m = UI.modal({ title: 'Import Pengguna (CSV)', size: 'lg', body: html`<div class="stack"><p class="small">Lajur wajib: <span class="code">name</span>, <span class="code">email</span>. Pilihan: <span class="code">roleId</span> (lalai TEACHER), <span class="code">staffNo</span>, <span class="code">departmentCode</span>, <span class="code">panelCode</span>, <span class="code">password</span>. E-mel sedia ada akan dilangkau (tiada rekod ditimpa).</p>
+    <button class="btn btn-sm" id="tpl" style="align-self:flex-start">${UI.icon('download')} Muat turun templat</button>
+    <label class="drop">${UI.icon('file-up')}<div><b>Pilih fail CSV</b></div><input type="file" accept=".csv,text/csv" hidden id="f"></label><div id="res"></div></div>`,
+    footer: html`<button class="btn" data-close>Tutup</button><button class="btn btn-primary" data-ok disabled>${UI.icon('upload')} Import</button>` });
+  let csv = '';
+  m.el.querySelector('#tpl').onclick = () => UI.saveBlob(new Blob([tpl], { type: 'text/csv' }), 'templat-pengguna.csv');
+  m.el.querySelector('#f').onchange = (e) => { const file = e.target.files[0]; if (!file) return; const r = new FileReader(); r.onload = () => { csv = String(r.result); const n = csv.trim().split(/\r?\n/).length - 1; m.el.querySelector('#res').innerHTML = html`<div class="alert alert-info">${UI.icon('file-check')} ${file.name}: ${n} baris data.</div>`.s; m.el.querySelector('[data-ok]').disabled = n < 1; App.icons(m.el); }; r.readAsText(file); };
+  m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+    try {
+      const r = await App.api('users.import', { csv });
+      m.el.querySelector('#res').innerHTML = html`<div class="alert alert-success">${UI.icon('check')} ${r.created} pengguna dicipta.</div>${r.skipped.length ? html`<table class="tbl" style="margin-top:10px"><thead><tr><th>Baris</th><th>E-mel</th><th>Sebab dilangkau</th></tr></thead><tbody>${r.skipped.map((s) => html`<tr><td>${s.row}</td><td>${s.email}</td><td>${s.reason}</td></tr>`)}</tbody></table>` : ''}`.s;
+      App.icons(m.el); if (r.created) App.state.master = null;
+    } catch (err) { UI.toast(err.message, 'error'); }
+  });
+  m.el.querySelector('.modal-head [data-close]').addEventListener('click', () => App.route());
+}
+
+/* ---------------- roles & permissions ---------------- */
+App.register('roles', {
+  title: 'Peranan & Kebenaran', perm: 'admin.roles',
+  async render(el, { query }) {
+    const res = await App.api('roles.list');
+    const sel = res.roles.find((r) => r.roleId === query.r) || res.roles[0];
+    const groups = {};
+    Object.keys(res.catalog).forEach((k) => { const g = k.split('.')[0]; (groups[g] = groups[g] || []).push(k); });
+    const GL = { teacher: 'Guru', rph: 'RPH', timetable: 'Jadual waktu', calendar: 'Takwim', materials: 'Bahan PdP', reports: 'Laporan', management: 'Pengurusan', review: 'Semakan', monitoring: 'Pemantauan', approval: 'Pengesahan', announcements: 'Pengumuman', admin: 'Pentadbiran sistem' };
+    const locked = sel.roleId === 'SUPER_ADMIN';
+    el.innerHTML = html`<div class="page-head"><div><h1>Peranan & Kebenaran</h1><p>Kebenaran dikuatkuasakan di pelayan untuk setiap tindakan.</p></div></div>
+      <div class="report-layout"><div class="card"><ul class="list">${res.roles.map((r) => html`<li class="clickable ${r.roleId === sel.roleId ? 'active' : ''}" data-r="${r.roleId}"><div class="l-main"><b>${r.name}</b><span>${r.userCount} pengguna • ${r.roleId === 'SUPER_ADMIN' ? 'semua' : r.permissions.length} kebenaran</span></div></li>`)}</ul></div>
+      <div class="card"><div class="card-head"><h2>${sel.name} <span class="code">${sel.roleId}</span></h2>${locked ? '' : html`<button class="btn btn-primary btn-sm" id="save">${UI.icon('save')} Simpan</button>`}</div><div class="card-body">
+        ${locked ? html`<div class="alert alert-info" style="margin-bottom:12px">${UI.icon('lock')} Super Admin mempunyai semua kebenaran dan tidak boleh diubah.</div>` : ''}
+        ${Object.keys(groups).map((g) => html`<div class="perm-group"><h3>${GL[g] || g}</h3><div class="perm-grid">${groups[g].map((k) => html`<label class="check"><input type="checkbox" class="pm" value="${k}" ${locked || sel.permissions.includes(k) ? raw('checked') : ''} ${locked ? raw('disabled') : ''}> <span>${res.catalog[k]}<br><span class="code">${k}</span></span></label>`)}</div></div>`)}
+      </div></div></div>`;
+    el.querySelectorAll('[data-r]').forEach((li) => li.onclick = () => App.go('roles?r=' + li.dataset.r));
+    const save = el.querySelector('#save');
+    if (save) save.onclick = (e) => UI.busy(e.currentTarget, async () => {
+      const perms = [...el.querySelectorAll('.pm:checked')].map((c) => c.value);
+      if (!(await UI.confirm({ title: 'Simpan kebenaran', message: `Kemas kini kebenaran untuk ${sel.name} (${sel.userCount} pengguna)? Perubahan berkuat kuasa serta-merta.`, confirmText: 'Simpan' }))) return;
+      try { await App.api('roles.savePermissions', { roleId: sel.roleId, permissions: perms }); UI.toast('Kebenaran dikemas kini.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+    });
+  }
+});
+
+/* ---------------- reviewer assignments ---------------- */
+App.register('reviewers', {
+  title: 'Lantikan Penyemak', perm: 'admin.reviewers',
+  async render(el) {
+    const [list, users, ms, rolesRes] = await Promise.all([App.api('reviewers.list'), App.api('users.list'), App.master(), App.api('roles.list').catch(() => ({ roles: [] }))]);
+    const reviewRoles = rolesRes.roles.filter((r) => r.permissions.includes('*') || r.permissions.includes('review.rph')).map((r) => r.roleId);
+    const candidates = users.filter((u) => u.status === 'ACTIVE' && (!reviewRoles.length || reviewRoles.includes(u.roleId)));
+    const teachers = users.filter((u) => u.teacherId && u.status === 'ACTIVE');
+    const ST = { ALL: 'Seluruh sekolah', DEPARTMENT: 'Bidang', PANEL: 'Panitia', TEACHER: 'Guru' };
+    el.innerHTML = html`<div class="page-head"><div><h1>Lantikan Penyemak</h1><p>Skop semakan tambahan. Ketua Bidang / Ketua Panitia secara automatik menyemak bidang / panitia masing-masing; guru tidak boleh menyemak RPH sendiri.</p></div>
+      <div class="page-actions"><button class="btn btn-primary" id="add">${UI.icon('user-check')} Tambah Lantikan</button></div></div><div class="card" id="tbl"></div>`;
+    UI.table(el.querySelector('#tbl'), { rows: list, search: true, empty: UI.empty('Tiada lantikan tambahan', 'Gunakan "Tambah Lantikan" untuk memberi skop semakan.', 'user-check'), columns: [
+      { key: 'reviewerName', label: 'Penyemak' }, { key: 'scopeType', label: 'Jenis skop', render: (a) => ST[a.scopeType] || a.scopeType }, { key: 'scopeLabel', label: 'Skop' },
+      { key: 'createdAt', label: 'Dilantik', render: (a) => D.showDT(a.createdAt) },
+      { label: '', sortable: false, render: (a) => html`<button class="btn btn-sm btn-ghost" data-rm="${a.assignmentId}">${UI.icon('trash-2')} Batal</button>` }] });
+    el.querySelectorAll('[data-rm]').forEach((b) => b.onclick = async () => {
+      if (!(await UI.confirm({ title: 'Batal lantikan', message: 'Batalkan lantikan penyemak ini?', confirmText: 'Batal lantikan', danger: true }))) return;
+      try { await App.api('reviewers.remove', { assignmentId: b.dataset.rm }); UI.toast('Lantikan dibatalkan.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+    });
+    el.querySelector('#add').onclick = () => {
+      const m = UI.modal({ title: 'Tambah Lantikan Penyemak', body: html`<form class="stack" novalidate>
+        <div class="field"><label>Penyemak <span class="req">*</span></label><select class="select" name="reviewerUserId" required>${UI.options(candidates, 'userId', (u) => `${u.name} (${u.roleName})`, '', '— Pilih —')}</select><span class="err">Wajib.</span><span class="hint">Hanya pengguna dengan kebenaran menyemak RPH disenaraikan.</span></div>
+        <div class="field"><label>Jenis skop</label><select class="select" name="scopeType">${UI.options(Object.keys(ST).map((k) => ({ k, l: ST[k] })), 'k', 'l', 'DEPARTMENT')}</select></div>
+        <div class="field" id="sc"><label>Skop</label><select class="select" name="scopeId"></select></div></form>`,
+        footer: html`<button class="btn" data-close>Batal</button><button class="btn btn-primary" data-ok>${UI.icon('save')} Simpan</button>` });
+      const f = m.el.querySelector('form');
+      const fill = () => {
+        const t = f.scopeType.value; m.el.querySelector('#sc').classList.toggle('hidden', t === 'ALL');
+        const opts = t === 'DEPARTMENT' ? ms.departments.map((x) => ({ v: x.departmentId, l: x.name })) : t === 'PANEL' ? ms.panels.map((x) => ({ v: x.panelId, l: x.name })) : teachers.map((x) => ({ v: x.teacherId, l: x.name }));
+        f.scopeId.innerHTML = UI.options(opts, 'v', 'l').s;
+      };
+      f.scopeType.onchange = fill; fill();
+      m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+        if (!UI.validate(f)) return;
+        try { await App.api('reviewers.save', UI.formData(f)); m.close(); UI.toast('Lantikan disimpan.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+      });
+    };
+  }
+});
+
+/* ---------------- master data ---------------- */
+const MASTER_DEF = {
+  DEPARTMENTS: { label: 'Bidang', key: 'departments', pk: 'departmentId', cols: [['code', 'Kod'], ['name', 'Nama Bidang'], ['headName', 'Ketua Bidang']] },
+  SUBJECT_PANELS: { label: 'Panitia', key: 'panels', pk: 'panelId', cols: [['code', 'Kod'], ['name', 'Nama Panitia'], ['departmentName', 'Bidang'], ['headName', 'Ketua Panitia']] },
+  SUBJECTS: { label: 'Subjek', key: 'subjects', pk: 'subjectId', cols: [['code', 'Kod'], ['name', 'Nama Subjek'], ['panelName', 'Panitia'], ['levels', 'Tingkatan']] },
+  CLASSES: { label: 'Kelas', key: 'classes', pk: 'classId', cols: [['name', 'Nama Kelas'], ['form', 'Tingkatan'], ['year', 'Tahun'], ['studentCount', 'Bil. Murid'], ['homeroomName', 'Guru Kelas']] }
+};
+App.register('master', {
+  title: 'Data Induk', perm: 'admin.masterdata',
+  async render(el, { params }) {
+    const table = MASTER_DEF[params[0]] ? params[0] : 'SUBJECTS';
+    const def = MASTER_DEF[table];
+    const [ms, users] = await Promise.all([App.master(true), App.api('users.list')]);
+    const uName = (id) => App.lookup(users, 'userId', id);
+    const rows = ms[def.key].map((r) => Object.assign({}, r, {
+      headName: uName(r.headUserId), departmentName: App.lookup(ms.departments, 'departmentId', r.departmentId), panelName: App.lookup(ms.panels, 'panelId', r.panelId),
+      homeroomName: App.lookup(users, 'teacherId', r.homeroomTeacherId) }));
+    el.innerHTML = html`<div class="page-head"><div><h1>Data Induk</h1><p>Bidang, panitia, subjek dan kelas digunakan dalam jadual waktu, RPH dan laporan.</p></div><div class="page-actions"><button class="btn btn-primary" id="add">${UI.icon('plus')} Tambah ${def.label}</button></div></div>
+      <div class="tabs">${Object.keys(MASTER_DEF).map((k) => html`<button data-t="${k}" class="${k === table ? 'active' : ''}">${MASTER_DEF[k].label} (${ms[MASTER_DEF[k].key].length})</button>`)}</div><div class="card" id="tbl"></div>`;
+    el.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => App.go('master/' + b.dataset.t));
+    UI.table(el.querySelector('#tbl'), { rows, search: true, pageSize: 25, onRow: (r) => masterDialog(table, r, ms, users), columns: def.cols.map(([k, l]) => ({ key: k, label: l, num: ['form', 'studentCount'].includes(k) }))
+      .concat([{ key: 'status', label: 'Status', render: (r) => html`<span class="badge ${r.status === 'INACTIVE' ? 'b-gray' : 'b-green'}">${r.status === 'INACTIVE' ? 'Tidak aktif' : 'Aktif'}</span>` }]) });
+    el.querySelector('#add').onclick = () => masterDialog(table, null, ms, users);
+  }
+});
+
+function masterDialog(table, r, ms, users) {
+  const def = MASTER_DEF[table];
+  const staff = users.filter((u) => u.status === 'ACTIVE');
+  const F = {
+    code: html`<div class="field"><label>Kod <span class="req">*</span></label><input class="input" name="code" value="${r ? r.code : ''}" required maxlength="20"><span class="err">Wajib.</span></div>`,
+    name: html`<div class="field"><label>Nama <span class="req">*</span></label><input class="input" name="name" value="${r ? r.name : ''}" required maxlength="120"><span class="err">Wajib.</span></div>`,
+    headUserId: html`<div class="field"><label>${table === 'DEPARTMENTS' ? 'Ketua Bidang' : 'Ketua Panitia'}</label><select class="select" name="headUserId">${UI.options(staff, 'userId', 'name', r ? r.headUserId : '', '-')}</select></div>`,
+    departmentId: html`<div class="field"><label>Bidang</label><select class="select" name="departmentId">${UI.options(ms.departments, 'departmentId', 'name', r ? r.departmentId : '', '-')}</select></div>`,
+    panelId: html`<div class="field"><label>Panitia</label><select class="select" name="panelId">${UI.options(ms.panels, 'panelId', 'name', r ? r.panelId : '', '-')}</select></div>`,
+    levels: html`<div class="field"><label>Tingkatan</label><input class="input" name="levels" value="${r ? r.levels : ''}" placeholder="cth. 4,5" maxlength="60"></div>`,
+    form: html`<div class="field"><label>Tingkatan</label><select class="select" name="form">${UI.options([1, 2, 3, 4, 5, 6].map((n) => ({ n })), 'n', 'n', r ? r.form : 1)}</select></div>`,
+    year: html`<div class="field"><label>Tahun</label><input class="input" name="year" value="${r ? r.year : App.state.settings.academicYear || ''}" maxlength="10"></div>`,
+    studentCount: html`<div class="field"><label>Bilangan murid</label><input type="number" class="input" name="studentCount" min="0" max="9999" value="${r ? r.studentCount : ''}"></div>`,
+    homeroomTeacherId: html`<div class="field"><label>Guru kelas</label><select class="select" name="homeroomTeacherId">${UI.options(staff.filter((u) => u.teacherId), 'teacherId', 'name', r ? r.homeroomTeacherId : '', '-')}</select></div>`,
+    status: html`<div class="field"><label>Status</label><select class="select" name="status"><option value="ACTIVE">Aktif</option><option value="INACTIVE" ${r && r.status === 'INACTIVE' ? raw('selected') : ''}>Tidak aktif</option></select></div>`
+  };
+  const fields = { DEPARTMENTS: ['code', 'name', 'headUserId', 'status'], SUBJECT_PANELS: ['code', 'name', 'departmentId', 'headUserId', 'status'], SUBJECTS: ['code', 'name', 'panelId', 'levels', 'status'], CLASSES: ['name', 'form', 'year', 'studentCount', 'homeroomTeacherId', 'status'] }[table];
+  const m = UI.modal({ title: (r ? 'Sunting ' : 'Tambah ') + def.label, body: html`<form class="form-grid" novalidate>${fields.map((k) => F[k])}</form>`,
+    footer: html`${r ? html`<button class="btn btn-danger" data-del style="margin-right:auto">${UI.icon('trash-2')} Padam</button>` : ''}<button class="btn" data-close>Batal</button><button class="btn btn-primary" data-ok>${UI.icon('save')} Simpan</button>` });
+  const f = m.el.querySelector('form');
+  m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+    if (!UI.validate(f)) return;
+    const data = UI.formData(f); if (r) data[def.pk] = r[def.pk];
+    try { await App.api('master.save', { table, data }); App.state.master = null; m.close(); UI.toast(def.label + ' disimpan.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+  });
+  const del = m.el.querySelector('[data-del]');
+  if (del) del.onclick = async () => {
+    if (!(await UI.confirm({ title: 'Padam ' + def.label, message: `Padam "${r.name}"? Rekod yang sedang digunakan tidak boleh dipadam – tukar status kepada Tidak aktif.`, confirmText: 'Padam', danger: true }))) return;
+    try { await App.api('master.remove', { table, id: r[def.pk] }); App.state.master = null; m.close(); UI.toast('Dipadam.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error', 7000); }
+  };
+}
+
+/* ---------------- system settings ---------------- */
+App.register('settings', {
+  title: 'Konfigurasi Sistem', perm: 'admin.settings',
+  async render(el) {
+    const [list, trig] = await Promise.all([App.api('settings.list'), App.api('triggers.status').catch((e) => ({ error: e.message }))]);
+    const CAT = { school: 'Maklumat Sekolah', rph: 'Peraturan RPH', notifications: 'Notifikasi', pdf: 'PDF & Cetakan', backup: 'Sandaran', security: 'Keselamatan', integrations: 'Integrasi' };
+    const shown = list.filter((s) => CAT[s.category] && s.key !== 'school.logoFileId' && s.key !== 'rph.requiredFields');
+    const input = (s) => s.type === 'boolean' ? html`<select class="select" data-key="${s.key}"><option value="true" ${s.value ? raw('selected') : ''}>Ya</option><option value="false" ${!s.value ? raw('selected') : ''}>Tidak</option></select>`
+      : s.type === 'number' ? html`<input type="number" class="input" data-key="${s.key}" value="${s.value}">` : html`<input class="input" data-key="${s.key}" value="${s.value === null || s.value === undefined ? '' : s.value}" maxlength="500">`;
+    el.innerHTML = html`<div class="page-head"><div><h1>Konfigurasi Sistem</h1><p>Konfigurasi akademik dan AI diurus di halaman masing-masing.</p></div><div class="page-actions"><a class="btn" href="#/academic">${UI.icon('calendar-cog')} Akademik</a><a class="btn" href="#/ai-config">${UI.icon('bot')} AI</a><button class="btn btn-primary" id="save">${UI.icon('save')} Simpan Perubahan</button></div></div>
+      <div class="grid grid-2">
+        <div class="card"><div class="card-head"><h2>Logo Sekolah</h2></div><div class="card-body stack"><div class="sig-preview" id="logo">${App.state.logo ? html`<img src="${App.state.logo}" alt="Logo">` : html`<span class="muted small">Tiada logo</span>`}</div>
+          <label class="btn" style="align-self:flex-start">${UI.icon('image-up')} Muat naik logo (PNG/JPEG, maks. 2 MB)<input type="file" accept="image/png,image/jpeg" hidden id="logo-f"></label></div></div>
+        <div class="card"><div class="card-head"><h2>Tugasan Berjadual</h2></div><div class="card-body stack">
+          ${trig.error ? html`<div class="alert alert-warning">${UI.icon('alert-triangle')} ${trig.error}</div>` : html`<p class="small">${trig.length ? html`Aktif: ${trig.map((t) => html`<span class="code">${t.handler}</span> `)}` : 'Tiada tugasan berjadual dipasang. Peringatan harian & sandaran mingguan tidak akan berjalan.'}</p>`}
+          <button class="btn" id="trig" style="align-self:flex-start">${UI.icon('timer')} Pasang / Pasang semula tugasan</button><p class="small muted" style="margin:0">Peringatan RPH harian (jam ditetapkan di bawah) dan sandaran mingguan (Ahad 02:00, jika diaktifkan).</p></div></div>
+        ${Object.keys(CAT).map((c) => { const items = shown.filter((s) => s.category === c); return items.length ? html`<div class="card"><div class="card-head"><h2>${CAT[c]}</h2></div><div class="card-body stack">${items.map((s) => html`<div class="field"><label>${s.description}</label>${input(s)}${s.updatedAt ? html`<span class="hint">Dikemas kini ${D.showDT(s.updatedAt)}</span>` : ''}</div>`)}</div></div>` : ''; })}
+      </div>`;
+    const orig = {}; shown.forEach((s) => orig[s.key] = String(s.value === null || s.value === undefined ? '' : s.value));
+    el.querySelector('#save').onclick = (e) => UI.busy(e.currentTarget, async () => {
+      const values = {}; el.querySelectorAll('[data-key]').forEach((i) => { if (i.value !== orig[i.dataset.key]) values[i.dataset.key] = i.value; });
+      if (!Object.keys(values).length) return UI.toast('Tiada perubahan.', 'info');
+      try { await App.api('settings.save', { values }); const s = await App.api('auth.session'); App.state.settings = s.settings; UI.toast('Tetapan disimpan.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+    });
+    el.querySelector('#logo-f').onchange = async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      try { const r = await App.api('settings.uploadLogo', await UI.readFile(f, 2)); App.state.logo = r.dataUri; el.querySelector('#logo').innerHTML = html`<img src="${r.dataUri}" alt="Logo">`.s; const b = document.querySelector('.brand-logo'); if (b) b.innerHTML = html`<img src="${r.dataUri}" alt="Logo">`.s; UI.toast('Logo dikemas kini.', 'success'); }
+      catch (err) { UI.toast(err.message, 'error'); }
+    };
+    el.querySelector('#trig').onclick = (e) => UI.busy(e.currentTarget, async () => { try { await App.api('triggers.install'); UI.toast('Tugasan berjadual dipasang.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error', 7000); } });
+  }
+});
+
+/* ---------------- AI configuration ---------------- */
+App.register('ai-config', {
+  title: 'Konfigurasi AI', perm: 'admin.ai',
+  async render(el) {
+    const [c, logs] = await Promise.all([App.api('ai.config'), App.api('ai.logs')]);
+    const FL = { rph: 'Penjana RPH', reflection: 'Penjana refleksi', quality: 'Semakan kualiti', chat: 'Pembantu mengajar', timetable: 'Pengekstrakan jadual (OCR)' };
+    el.innerHTML = html`<div class="page-head"><div><h1>Konfigurasi AI (Gemini)</h1><p>Kunci API disimpan dalam Script Properties di pelayan dan tidak pernah dihantar ke pelayar.</p></div><div class="page-actions"><button class="btn" id="test" ${!c.configured ? raw('disabled') : ''}>${UI.icon('plug-zap')} Uji Sambungan</button><button class="btn btn-primary" id="save">${UI.icon('save')} Simpan</button></div></div>
+      <div class="stats">${Stat('activity', 'ic-blue', logs.summary.today.requests, 'Permintaan hari ini')}${Stat('calendar', 'ic-teal', logs.summary.month.requests, 'Permintaan bulan ini')}${Stat('cpu', 'ic-amber', logs.summary.month.tokens.toLocaleString('ms-MY'), 'Token bulan ini')}${Stat('alert-triangle', 'ic-red', logs.summary.month.errors, 'Ralat bulan ini')}</div>
+      <div class="grid grid-2">
+        <div class="card"><div class="card-head"><h2>Kunci API</h2><span class="badge ${c.configured ? 'b-green' : 'b-amber'}">${c.configured ? 'Dikonfigurasi ' + c.keyHint : 'Belum dikonfigurasi'}</span></div><div class="card-body stack">
+          <div class="field"><label>${c.configured ? 'Gantikan kunci API' : 'Kunci API Gemini'}</label><input type="password" class="input" id="key" autocomplete="off" placeholder="AIza…"><span class="hint">Dapatkan kunci di Google AI Studio. Kunci tidak akan dipaparkan semula selepas disimpan.</span></div>
+          ${c.configured ? html`<button class="btn btn-sm btn-danger" id="rmkey" style="align-self:flex-start">${UI.icon('trash-2')} Buang kunci</button>` : ''}
+          <div class="field"><label>Status AI</label><select class="select" id="enabled"><option value="true">Aktif</option><option value="false" ${!c.enabled ? raw('selected') : ''}>Dinyahaktifkan</option></select></div>
+          <div class="field"><label>Ciri aktif</label>${Object.keys(FL).map((k) => html`<label class="check"><input type="checkbox" class="ft" value="${k}" ${c.features[k] !== false ? raw('checked') : ''}> ${FL[k]}</label>`)}</div></div></div>
+        <div class="card"><div class="card-head"><h2>Parameter Model</h2></div><div class="card-body stack">
+          <div class="field"><label>Model</label><input class="input" id="model" value="${c.model}" list="models"><datalist id="models"><option value="gemini-2.5-flash"><option value="gemini-2.5-pro"><option value="gemini-2.5-flash-lite"></datalist></div>
+          <div class="form-grid"><div class="field"><label>Temperature (0–1)</label><input type="number" step="0.1" min="0" max="1" class="input" id="temp" value="${c.temperature}"></div>
+          <div class="field"><label>Had token output</label><input type="number" min="256" max="32768" class="input" id="maxtok" value="${c.maxOutputTokens}"></div>
+          <div class="field"><label>Had permintaan / pengguna / hari</label><input type="number" min="0" max="1000" class="input" id="limit" value="${c.dailyLimitPerUser}"></div></div>
+          <div class="field"><label>Arahan sistem</label><textarea class="textarea" id="sys" rows="5" maxlength="3000">${c.systemPrompt}</textarea></div></div></div>
+      </div>
+      <div class="card" style="margin-top:16px"><div class="card-head"><h2>Log Penggunaan AI (200 terkini)</h2></div><div id="logs"></div></div>`;
+    UI.table(el.querySelector('#logs'), { rows: logs.rows, search: true, pageSize: 15, empty: UI.empty('Tiada log', '', 'bot'), columns: [
+      { key: 'createdAt', label: 'Masa', render: (l) => D.showDT(l.createdAt) }, { key: 'userName', label: 'Pengguna' }, { key: 'feature', label: 'Ciri', render: (l) => FL[l.feature] || l.feature || 'Ujian' },
+      { key: 'model', label: 'Model' }, { key: 'totalTokens', label: 'Token', num: true }, { key: 'latencyMs', label: 'Masa (ms)', num: true },
+      { key: 'status', label: 'Status', render: (l) => html`<span class="badge ${l.status === 'SUCCESS' ? 'b-green' : 'b-red'}">${l.status}</span>${l.errorMessage ? html`<div class="small muted">${l.errorMessage}</div>` : ''}` }] });
+    const collect = () => {
+      const features = {}; el.querySelectorAll('.ft').forEach((c) => features[c.value] = c.checked);
+      const p = { enabled: el.querySelector('#enabled').value, model: el.querySelector('#model').value.trim(), temperature: el.querySelector('#temp').value, maxOutputTokens: el.querySelector('#maxtok').value,
+        dailyLimitPerUser: el.querySelector('#limit').value, systemPrompt: el.querySelector('#sys').value, features: JSON.stringify(features) };
+      const k = el.querySelector('#key').value.trim(); if (k) p.apiKey = k;
+      return p;
+    };
+    el.querySelector('#save').onclick = (e) => UI.busy(e.currentTarget, async () => {
+      try { await App.api('ai.saveConfig', collect()); AIUI.status = null; UI.toast('Konfigurasi AI disimpan.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+    });
+    const rm = el.querySelector('#rmkey');
+    if (rm) rm.onclick = async () => { if (!(await UI.confirm({ title: 'Buang kunci API', message: 'Semua ciri AI akan berhenti berfungsi sehingga kunci baharu disimpan.', confirmText: 'Buang', danger: true }))) return; try { await App.api('ai.saveConfig', { removeKey: true }); AIUI.status = null; UI.toast('Kunci dibuang.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); } };
+    el.querySelector('#test').onclick = (e) => UI.busy(e.currentTarget, async () => {
+      try { const r = await App.api('ai.test', {}, { noRetry: true }); UI.toast(r.ok ? `Sambungan berjaya (${r.model}).` : 'Respons tidak dijangka: ' + r.message, r.ok ? 'success' : 'warning', 6000); } catch (err) { UI.toast(err.message, 'error', 8000); }
+    });
+  }
+});
+
+/* ---------------- audit trail ---------------- */
+App.register('audit', {
+  title: 'Jejak Audit', perm: 'admin.audit',
+  async render(el) {
+    const st = { from: D.add(D.today(), -7), to: D.today(), q: '', action: '' };
+    el.innerHTML = html`<div class="page-head"><div><h1>Jejak Audit</h1><p>Rekod kekal (tambah sahaja) semua tindakan penting. Data sensitif seperti kata laluan dan kunci API ditapis.</p></div><div class="page-actions"><button class="btn" id="csv">${UI.icon('file-spreadsheet')} Eksport CSV</button></div></div>
+      <div class="card"><div class="card-body"><div class="filters"><div class="field"><label>Dari</label><input type="date" class="input" id="from" value="${st.from}"></div><div class="field"><label>Hingga</label><input type="date" class="input" id="to" value="${st.to}"></div>
+        <div class="field"><label>Tindakan</label><input class="input" id="action" placeholder="cth. LOGIN, RPH_SUBMIT" style="text-transform:uppercase"></div><div class="field grow"><label>Carian</label><input class="input" id="q" placeholder="e-mel, ID rekod, butiran…"></div>
+        <div class="field" style="align-self:flex-end"><button class="btn btn-primary" id="go">${UI.icon('search')} Cari</button></div></div></div><div id="tbl"></div></div>`;
+    let rows = [];
+    const load = () => UI.busy(el.querySelector('#go'), async () => {
+      ['from', 'to', 'q'].forEach((k) => st[k] = el.querySelector('#' + k).value); st.action = el.querySelector('#action').value.trim().toUpperCase();
+      try {
+        const r = await App.api('audit.list', Object.assign({ limit: 1000 }, st)); rows = r.rows;
+        UI.table(el.querySelector('#tbl'), { rows, pageSize: 25, empty: UI.empty('Tiada rekod audit', '', 'scroll-text'), onRow: (a) => UI.modal({ title: a.action, body: html`<dl class="kv"><dt>Masa</dt><dd>${D.showDT(a.timestamp)}</dd><dt>Pengguna</dt><dd>${a.userEmail || '-'}</dd><dt>Sasaran</dt><dd>${a.targetType} ${a.targetId}</dd></dl><div class="pre-box" style="margin-top:12px">${JSON.stringify(a.details, null, 2)}</div>` }),
+          columns: [{ key: 'timestamp', label: 'Masa', render: (a) => D.showDT(a.timestamp) }, { key: 'userEmail', label: 'Pengguna' }, { key: 'action', label: 'Tindakan', render: (a) => html`<span class="code">${a.action}</span>` },
+            { key: 'targetType', label: 'Sasaran', render: (a) => html`${a.targetType}<div class="small muted">${a.targetId}</div>` }, { key: 'details', label: 'Butiran', sortable: false, render: (a) => html`<span class="small muted">${a.details ? JSON.stringify(a.details).slice(0, 90) : ''}</span>` }] });
+        if (r.total > rows.length) UI.toast(`Memaparkan ${rows.length} daripada ${r.total} rekod. Kecilkan julat untuk melihat semua.`, 'info');
+      } catch (err) { UI.error(el.querySelector('#tbl'), err); }
+    });
+    el.querySelector('#go').onclick = load;
+    el.querySelector('#csv').onclick = () => UI.downloadCsv([{ key: 'timestamp', label: 'Masa' }, { key: 'userEmail', label: 'Pengguna' }, { key: 'action', label: 'Tindakan' }, { key: 'targetType', label: 'Jenis' }, { key: 'targetId', label: 'ID' }, { key: 'detailsStr', label: 'Butiran' }],
+      rows.map((a) => Object.assign({}, a, { timestamp: D.showDT(a.timestamp), detailsStr: JSON.stringify(a.details || '') })), `audit-${st.from}-${st.to}.csv`);
+    await load();
+  }
+});
+
+/* ---------------- database ---------------- */
+App.register('database', {
+  title: 'Pangkalan Data', perm: 'admin.database',
+  async render(el) {
+    const s = await App.api('db.stats');
+    el.innerHTML = html`<div class="page-head"><div><h1>Pangkalan Data</h1><p>Google Sheets sebagai pangkalan data (${s.tables.length} jadual).</p></div><div class="page-actions">
+      ${s.spreadsheetUrl ? html`<a class="btn" href="${s.spreadsheetUrl}" target="_blank" rel="noopener">${UI.icon('external-link')} Buka Spreadsheet</a>` : ''}<button class="btn" id="chk">${UI.icon('scan-search')} Semak Integriti</button><button class="btn btn-primary" id="init">${UI.icon('database-zap')} Kemas kini Skema</button></div></div>
+      <div class="stats">${Stat('table-2', 'ic-blue', s.tables.filter((t) => t.exists).length + '/' + s.tables.length, 'Jadual wujud')}${Stat('rows-3', 'ic-teal', s.tables.reduce((a, t) => a + t.rows, 0).toLocaleString('ms-MY'), 'Jumlah rekod')}${Stat('folder', s.driveRootConfigured ? 'ic-green' : 'ic-amber', s.driveRootConfigured ? 'Ya' : 'Tidak', 'Folder Drive dikonfigurasi')}${Stat('bot', s.geminiConfigured ? 'ic-green' : 'ic-amber', s.geminiConfigured ? 'Ya' : 'Tidak', 'Kunci Gemini')}</div>
+      <div id="issues"></div><div class="card" id="tbl"></div>`;
+    UI.table(el.querySelector('#tbl'), { rows: s.tables, pageSize: 30, columns: [{ key: 'table', label: 'Jadual', render: (t) => html`<span class="code">${t.table}</span>` }, { key: 'rows', label: 'Rekod', num: true }, { key: 'columns', label: 'Lajur', num: true },
+      { key: 'exists', label: 'Status', render: (t) => html`<span class="badge ${t.exists ? 'b-green' : 'b-red'}">${t.exists ? 'OK' : 'Tiada'}</span>` }] });
+    el.querySelector('#init').onclick = (e) => UI.busy(e.currentTarget, async () => {
+      if (!(await UI.confirm({ title: 'Kemas kini skema', message: 'Cipta jadual / lajur yang tiada. Data sedia ada TIDAK akan ditimpa atau dipadam. Teruskan?', confirmText: 'Teruskan' }))) return;
+      try { await App.api('db.init'); UI.toast('Skema dikemas kini.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+    });
+    el.querySelector('#chk').onclick = (e) => UI.busy(e.currentTarget, async () => {
+      try {
+        const issues = await App.api('db.integrity');
+        el.querySelector('#issues').innerHTML = issues.length ? html`<div class="alert alert-warning" style="margin-bottom:14px">${UI.icon('alert-triangle')}<div><b>${issues.length} isu integriti ditemui</b><ul style="margin:6px 0 0;padding-left:18px">${issues.slice(0, 50).map((i) => html`<li class="small">${i.table}${i.id ? ' ' + i.id : ''}: ${i.issue}</li>`)}</ul></div></div>`.s : html`<div class="alert alert-success" style="margin-bottom:14px">${UI.icon('check-circle-2')} Tiada isu integriti (semua rujukan kunci asing sah).</div>`.s;
+        App.icons(el);
+      } catch (err) { UI.toast(err.message, 'error'); }
+    });
+  }
+});
+
+/* ---------------- backup & restore ---------------- */
+App.register('backup', {
+  title: 'Sandaran & Pemulihan', perm: 'admin.backup',
+  async render(el) {
+    const b = await App.api('backup.list');
+    el.innerHTML = html`<div class="page-head"><div><h1>Sandaran & Pemulihan</h1><p>Sandaran ialah salinan penuh spreadsheet dalam folder Drive "Backups". ${b.retain} sandaran terkini disimpan. Sandaran automatik: <b>${b.autoEnabled ? 'Aktif' : 'Tidak aktif'}</b>.</p></div>
+      <div class="page-actions"><button class="btn btn-primary" id="create">${UI.icon('hard-drive-download')} Cipta Sandaran Sekarang</button></div></div>
+      <div class="alert alert-info" style="margin-bottom:14px">${UI.icon('shield')} Jadual dilindungi (${b.protectedTables.join(', ')}) tidak akan dipulihkan untuk mengekalkan sejarah semakan dan jejak audit. Sandaran keselamatan dibuat secara automatik sebelum setiap pemulihan.</div>
+      <div class="card" id="tbl"></div>`;
+    UI.table(el.querySelector('#tbl'), { rows: b.backups, empty: UI.empty('Tiada sandaran', 'Cipta sandaran pertama anda.', 'hard-drive'), columns: [
+      { key: 'name', label: 'Nama' }, { key: 'createdAt', label: 'Dicipta', render: (x) => D.showDT(x.createdAt) },
+      { label: '', sortable: false, render: (x) => html`<div class="row" style="gap:6px;justify-content:flex-end"><a class="btn btn-sm" href="${x.url}" target="_blank" rel="noopener">${UI.icon('external-link')} Buka</a><button class="btn btn-sm btn-danger" data-restore="${x.fileId}">${UI.icon('rotate-ccw')} Pulihkan</button></div>` }] });
+    el.querySelector('#create').onclick = (e) => UI.busy(e.currentTarget, async () => {
+      const note = await UI.prompt({ title: 'Cipta sandaran', label: 'Catatan (pilihan)', confirmText: 'Cipta' }); if (note === null) return;
+      try { await App.api('backup.create', { note }); UI.toast('Sandaran dicipta.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+    });
+    el.querySelectorAll('[data-restore]').forEach((btn) => btn.onclick = async () => {
+      const x = b.backups.find((k) => k.fileId === btn.dataset.restore);
+      let tables = [];
+      if (App.can('admin.database')) { try { tables = (await App.api('db.stats')).tables.map((t) => t.table).filter((t) => !b.protectedTables.includes(t)); } catch (e) { /* ignore */ } }
+      const m = UI.modal({ title: 'Pulihkan daripada sandaran', size: 'lg', body: html`<div class="stack"><div class="alert alert-danger">${UI.icon('alert-octagon')} Data semasa dalam jadual yang dipilih akan DIGANTIKAN dengan data daripada "${x.name}". Sandaran keselamatan akan dibuat dahulu.</div>
+        ${tables.length ? html`<div class="field"><label>Jadual untuk dipulihkan</label><label class="check"><input type="checkbox" id="all" checked> Semua jadual (kecuali yang dilindungi)</label><div class="perm-grid hidden" id="tl">${tables.map((t) => html`<label class="check"><input type="checkbox" class="tb" value="${t}"> <span class="code">${t}</span></label>`)}</div></div>` : ''}
+        <div class="field"><label>Taip <b>PULIH</b> untuk mengesahkan</label><input class="input" id="cf" autocomplete="off"></div></div>`,
+        footer: html`<button class="btn" data-close>Batal</button><button class="btn btn-danger" data-ok>${UI.icon('rotate-ccw')} Pulihkan</button>` });
+      const all = m.el.querySelector('#all'); if (all) all.onchange = () => m.el.querySelector('#tl').classList.toggle('hidden', all.checked);
+      m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+        const confirm = m.el.querySelector('#cf').value.trim();
+        if (confirm !== 'PULIH') return UI.toast('Taip PULIH untuk mengesahkan.', 'warning');
+        const sel = all && !all.checked ? [...m.el.querySelectorAll('.tb:checked')].map((c) => c.value) : [];
+        if (all && !all.checked && !sel.length) return UI.toast('Pilih sekurang-kurangnya satu jadual.', 'warning');
+        try { const r = await App.api('backup.restore', { fileId: x.fileId, tables: sel, confirm }, { noRetry: true }); m.close(); UI.toast(`Pemulihan selesai (${Object.keys(r.restored).length} jadual). Sandaran keselamatan: ${r.safetyBackup.name}`, 'success', 8000); App.state.master = null; App.route(); }
+        catch (err) { UI.toast(err.message, 'error', 8000); }
+      });
+    });
+  }
+});
+</script>

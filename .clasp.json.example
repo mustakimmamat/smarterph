@@ -1,0 +1,5 @@
+{
+  "scriptId": "PASTE_YOUR_SCRIPT_ID_HERE",
+  "rootDir": "src",
+  "filePushOrder": ["src/Config.js", "src/backend/Utils.js", "src/backend/DatabaseService.js"]
+}

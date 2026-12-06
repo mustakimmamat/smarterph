@@ -1,0 +1,342 @@
+/**
+ * AIService.js – Google Gemini integration (server-side only).
+ *
+ * - API key lives in Script Properties (GEMINI_API_KEY); never sent to the client or logged.
+ * - Structured JSON output (responseMimeType=application/json) + strict validation before use.
+ * - Retry with exponential backoff for 429/5xx, per-user daily quota, token usage logging
+ *   (AI_GENERATION_LOGS stores counts/latency only – never prompts or student data).
+ * - AI output is a suggestion: it is returned to the editor; the teacher reviews before saving.
+ */
+var AI = (function () {
+  var ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
+  var RETRY_CODES = [429, 500, 502, 503, 504];
+
+  function key() { return PropertiesService.getScriptProperties().getProperty(PROP.GEMINI_API_KEY); }
+
+  function features() { return Settings.get('ai.features') || {}; }
+
+  function ensureAvailable(feature, ctx) {
+    if (!Settings.get('ai.enabled')) throw new AppError('Ciri AI dinyahaktifkan oleh pentadbir.', 'AI_DISABLED');
+    if (feature && features()[feature] === false) throw new AppError('Ciri AI ini dinyahaktifkan oleh pentadbir.', 'AI_DISABLED');
+    if (!key()) throw new AppError('Kunci API Gemini belum dikonfigurasi. Hubungi pentadbir sistem (Super Admin → Konfigurasi AI).', 'AI_NOT_CONFIGURED');
+    if (ctx) {
+      var limit = Number(Settings.get('ai.dailyLimitPerUser')) || 60;
+      var today = Utils.today();
+      var used = DB.all('AI_GENERATION_LOGS', function (l) { return l.userId === ctx.user.userId && String(l.createdAt).slice(0, 10) === today; }).length;
+      if (used >= limit) throw new AppError('Had penggunaan AI harian (' + limit + ') telah dicapai. Cuba lagi esok.', 'AI_QUOTA');
+    }
+  }
+
+  function log(ctx, feature, model, status, usage, latency, attempts, err) {
+    try {
+      DB.withLock(function () {
+        DB.insert('AI_GENERATION_LOGS', { userId: ctx ? ctx.user.userId : 'SYSTEM', feature: feature, model: model, status: status,
+          promptTokens: usage.promptTokenCount || 0, outputTokens: usage.candidatesTokenCount || 0, totalTokens: usage.totalTokenCount || 0,
+          latencyMs: latency, attempts: attempts, errorMessage: err ? String(err).slice(0, 300) : '', createdAt: Utils.now() });
+      });
+    } catch (e) { console.error('AI log failed: ' + e.message); }
+  }
+
+  /**
+   * Low-level Gemini call.
+   * @param {Object} o {feature, parts, json, temperature, maxTokens, system}
+   * @return {{text:string, usage:Object, model:string}}
+   */
+  function call(o, ctx) {
+    ensureAvailable(o.feature, ctx);
+    var model = Utils.clean(Settings.get('ai.model'), 60) || 'gemini-2.5-flash';
+    var payload = {
+      systemInstruction: { parts: [{ text: (o.system || Settings.get('ai.systemPrompt') || '') }] },
+      contents: [{ role: 'user', parts: o.parts }],
+      generationConfig: {
+        temperature: o.temperature !== undefined ? o.temperature : (Number(Settings.get('ai.temperature')) || 0.6),
+        maxOutputTokens: o.maxTokens || Number(Settings.get('ai.maxOutputTokens')) || 4096,
+        responseMimeType: o.json ? 'application/json' : 'text/plain'
+      }
+    };
+    var started = Date.now();
+    var attempts = 0, lastErr = '', res = null, code = 0;
+    while (attempts < 3) {
+      attempts++;
+      try {
+        res = UrlFetchApp.fetch(ENDPOINT + encodeURIComponent(model) + ':generateContent', {
+          method: 'post', contentType: 'application/json', payload: JSON.stringify(payload),
+          headers: { 'x-goog-api-key': key() }, muteHttpExceptions: true
+        });
+        code = res.getResponseCode();
+      } catch (e) { code = 0; lastErr = 'Rangkaian: ' + e.message; }
+      if (code === 200) break;
+      if (code && RETRY_CODES.indexOf(code) === -1) break;
+      if (attempts < 3) Utilities.sleep(1000 * Math.pow(2, attempts - 1));
+    }
+    var latency = Date.now() - started;
+    if (code !== 200) {
+      var detail = '';
+      try { detail = JSON.parse(res.getContentText()).error.message; } catch (e) { detail = lastErr; }
+      log(ctx, o.feature, model, 'ERROR', {}, latency, attempts, 'HTTP ' + code + ' ' + detail);
+      var msg = code === 429 ? 'Perkhidmatan AI sibuk atau had kuota API dicapai. Cuba sebentar lagi.'
+        : code === 400 || code === 403 ? 'Permintaan AI ditolak (semak kunci API / model dalam Konfigurasi AI).'
+        : code === 404 ? 'Model AI "' + model + '" tidak dijumpai. Semak Konfigurasi AI.'
+        : 'Perkhidmatan AI tidak dapat dihubungi. Sila cuba lagi.';
+      throw new AppError(msg, 'AI_API_ERROR', { httpCode: code });
+    }
+    var body = JSON.parse(res.getContentText());
+    var cand = body.candidates && body.candidates[0];
+    var usage = body.usageMetadata || {};
+    if (!cand || !cand.content || !cand.content.parts) {
+      var reason = (cand && cand.finishReason) || (body.promptFeedback && body.promptFeedback.blockReason) || 'EMPTY';
+      log(ctx, o.feature, model, 'INVALID', usage, latency, attempts, 'No content: ' + reason);
+      throw new AppError(reason === 'SAFETY' ? 'Respons AI disekat oleh penapis keselamatan. Ubah suai input.' : 'AI tidak memberikan respons. Sila cuba lagi.', 'AI_EMPTY');
+    }
+    var text = cand.content.parts.map(function (p) { return p.text || ''; }).join('');
+    if (cand.finishReason === 'MAX_TOKENS' && o.json) {
+      log(ctx, o.feature, model, 'INVALID', usage, latency, attempts, 'MAX_TOKENS');
+      throw new AppError('Respons AI terpotong (had token). Ringkaskan input atau naikkan had token.', 'AI_TRUNCATED');
+    }
+    log(ctx, o.feature, model, 'SUCCESS', usage, latency, attempts, '');
+    return { text: text, usage: { prompt: usage.promptTokenCount || 0, output: usage.candidatesTokenCount || 0, total: usage.totalTokenCount || 0 }, model: model };
+  }
+
+  /** Extracts and parses JSON from model text (tolerates ``` fences / surrounding prose). */
+  function parseJson(text) {
+    var s = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+    try { return JSON.parse(s); } catch (e) { /* try to extract */ }
+    var a = s.indexOf('{'), b = s.lastIndexOf('}');
+    if (a > -1 && b > a) { try { return JSON.parse(s.slice(a, b + 1)); } catch (e2) { /* fallthrough */ } }
+    throw new AppError('Respons AI bukan JSON yang sah. Sila cuba lagi.', 'AI_INVALID_JSON');
+  }
+
+  /**
+   * Validates an object against a simple spec: {field: 'string'|'array'|'number'|'object'}.
+   * Missing required fields → AI_INVALID_RESPONSE. Strings are trimmed, arrays cleaned.
+   */
+  function validate(obj, spec, optional) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new AppError('Struktur respons AI tidak sah.', 'AI_INVALID_RESPONSE');
+    var out = {}, missing = [];
+    Object.keys(spec).forEach(function (k) {
+      var v = obj[k], t = spec[k];
+      var isOpt = optional && optional.indexOf(k) > -1;
+      if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) { if (!isOpt) missing.push(k); out[k] = t === 'array' ? [] : (t === 'number' ? null : ''); return; }
+      if (t === 'string') out[k] = Utils.clean(typeof v === 'string' ? v : (Array.isArray(v) ? v.join('\n') : JSON.stringify(v)), 6000);
+      else if (t === 'number') { var n = Number(v); if (isNaN(n)) missing.push(k); out[k] = n; }
+      else if (t === 'array') out[k] = (Array.isArray(v) ? v : [v]).map(function (x) { return typeof x === 'string' ? Utils.clean(x, 2000) : x; }).filter(function (x) { return x !== '' && x !== null; });
+      else out[k] = v;
+    });
+    if (missing.length) throw new AppError('Respons AI tidak lengkap (' + missing.join(', ') + '). Sila jana semula.', 'AI_INVALID_RESPONSE', { missing: missing });
+    return out;
+  }
+
+  function numbered(arr) { return arr.map(function (x, i) { return (i + 1) + '. ' + (typeof x === 'string' ? x : JSON.stringify(x)); }).join('\n'); }
+  function bullets(arr) { return arr.map(function (x) { return '• ' + (typeof x === 'string' ? x : JSON.stringify(x)); }).join('\n'); }
+
+  function s(v, max) { return Utils.clean(v, max || 1500); }
+
+  var api = {
+    parseJson: parseJson, validate: validate,
+
+    status: function () {
+      return { enabled: !!Settings.get('ai.enabled'), configured: !!key(), features: features(), model: Settings.get('ai.model') };
+    },
+
+    /** AI RPH generator. Returns editor-ready text fields + warnings. */
+    generateRph: function (p, ctx) {
+      Utils.require(p, ['subject', 'topic'], { subject: 'Subjek', topic: 'Tajuk' });
+      var duration = Utils.int(p.duration, 20, 240) || 60;
+      var prompt = [
+        'Hasilkan Rancangan Pengajaran Harian (RPH) KSSM dalam Bahasa Melayu Malaysia.',
+        'Subjek: ' + s(p.subject, 100), 'Kelas/Tingkatan: ' + s(p.className, 60), 'Tajuk: ' + s(p.topic, 300),
+        'Tempoh: ' + duration + ' minit', 'Standard Kandungan: ' + (s(p.contentStandard) || '(tidak diberi – cadangkan yang sesuai)'),
+        'Standard Pembelajaran: ' + (s(p.learningStandard) || '(tidak diberi – cadangkan yang sesuai)'),
+        'Tahap murid: ' + (s(p.studentLevel, 100) || 'sederhana'), 'Arahan tambahan guru: ' + (s(p.instructions, 1000) || '-'),
+        '',
+        'Pulangkan JSON SAHAJA dengan kunci berikut:',
+        '{"objectives":[string], "successCriteria":[string], "setInduction":string, "activities":[{"langkah":string,"masa":number,"aktiviti":string}],',
+        ' "closure":string, "strategies":[string], "materials":[string], "pak21":[string], "kbat":[string], "emk":[string],',
+        ' "assessment":[string], "differentiation":{"pemulihan":string,"pengayaan":string}, "contentStandard":string, "learningStandard":string}',
+        'Peraturan: objektif bermula "Pada akhir PdP, murid dapat ..." dan boleh diukur; kriteria kejayaan bermula "Murid boleh ..."; ',
+        'jumlah "masa" set induksi + aktiviti + penutup tidak melebihi ' + duration + ' minit; aktiviti berpusatkan murid; gunakan istilah DSKP.'
+      ].join('\n');
+      var r = call({ feature: 'rph', parts: [{ text: prompt }], json: true }, ctx);
+      var o = validate(parseJson(r.text), { objectives: 'array', successCriteria: 'array', setInduction: 'string', activities: 'array', closure: 'string',
+        strategies: 'array', materials: 'array', pak21: 'array', kbat: 'array', emk: 'array', assessment: 'array', differentiation: 'object',
+        contentStandard: 'string', learningStandard: 'string' }, ['emk', 'differentiation', 'contentStandard', 'learningStandard', 'materials']);
+      var warnings = [];
+      var total = 0;
+      var steps = o.activities.map(function (a, i) {
+        if (typeof a === 'string') return (i + 1) + '. ' + a;
+        var m = Number(a.masa) || 0; total += m;
+        return 'Langkah ' + (i + 1) + (a.langkah ? ' – ' + Utils.clean(a.langkah, 200) : '') + (m ? ' (' + m + ' minit)' : '') + '\n' + Utils.clean(a.aktiviti || '', 2000);
+      });
+      if (total > duration) warnings.push('Jumlah masa aktiviti (' + total + ' minit) melebihi tempoh PdP (' + duration + ' minit). Sila semak peruntukan masa.');
+      var diff = o.differentiation && typeof o.differentiation === 'object'
+        ? ['Pemulihan: ' + Utils.clean(o.differentiation.pemulihan || '-', 1500), 'Pengayaan: ' + Utils.clean(o.differentiation.pengayaan || '-', 1500)].join('\n')
+        : Utils.clean(o.differentiation || '', 3000);
+      return {
+        fields: {
+          contentStandard: p.contentStandard ? s(p.contentStandard, 2000) : o.contentStandard,
+          learningStandard: p.learningStandard ? s(p.learningStandard, 2000) : o.learningStandard,
+          objectives: numbered(o.objectives), successCriteria: numbered(o.successCriteria), setInduction: o.setInduction,
+          activities: steps.join('\n\n'), closure: o.closure, strategies: bullets(o.strategies), materials: bullets(o.materials),
+          pak21: bullets(o.pak21), kbat: bullets(o.kbat), emk: bullets(o.emk), assessment: bullets(o.assessment), differentiation: diff
+        },
+        warnings: warnings, usage: r.usage, model: r.model
+      };
+    },
+
+    /**
+     * Reflection generator – grounded strictly in teacher input. Flags any number in the output
+     * that the teacher did not provide (possible fabrication).
+     */
+    reflection: function (p, ctx) {
+      var total = Utils.int(p.studentsTotal, 0, 500), achieved = Utils.int(p.studentsAchieved, 0, 500);
+      if (total === null || achieved === null) throw new AppError('Sila isi jumlah murid dan bilangan murid yang menguasai objektif.', 'VALIDATION');
+      if (achieved > total) throw new AppError('Bilangan murid menguasai melebihi jumlah murid.', 'VALIDATION');
+      var notes = s(p.notes, 2000);
+      var rec = null;
+      if (p.rphId) { rec = RPH.get({ rphId: p.rphId }, ctx); }
+      var context = rec ? ['Subjek: ' + rec.subjectName, 'Kelas: ' + rec.className, 'Tajuk: ' + (rec.topic || '-'), 'Objektif: ' + (rec.objectives || '-')].join('\n') : 'Tajuk: ' + (s(p.topic, 300) || '-');
+      var prompt = [
+        'Tulis refleksi PdP guru (80–150 patah perkataan) dalam Bahasa Melayu yang profesional, berdasarkan FAKTA di bawah SAHAJA.',
+        context, 'Jumlah murid: ' + total, 'Murid menguasai objektif: ' + achieved, 'Murid belum menguasai: ' + (total - achieved),
+        'Catatan pemerhatian guru: ' + (notes || '(tiada)'),
+        '',
+        'PENTING: Jangan reka peristiwa, nama murid, peratusan atau angka lain yang tidak diberikan. Jika maklumat tidak mencukupi, kekal umum.',
+        'Pulangkan JSON SAHAJA: {"reflection": string, "followUp": string}  (followUp = tindakan susulan yang munasabah untuk murid belum menguasai).'
+      ].join('\n');
+      var r = call({ feature: 'reflection', parts: [{ text: prompt }], json: true, temperature: 0.4 }, ctx);
+      var o = validate(parseJson(r.text), { reflection: 'string', followUp: 'string' }, ['followUp']);
+      // Grounding check: every number in the output must come from the input.
+      var allowed = {};
+      [total, achieved, total - achieved].forEach(function (n) { allowed[String(n)] = true; });
+      (notes + ' ' + context).replace(/\d+/g, function (n) { allowed[String(Number(n))] = true; return n; });
+      if (total) allowed[String(Math.round(achieved / total * 100))] = true;
+      var unknown = [];
+      (o.reflection + ' ' + o.followUp).replace(/\d+/g, function (n) { if (!allowed[String(Number(n))] && unknown.indexOf(n) === -1) unknown.push(n); return n; });
+      var warnings = unknown.length ? ['Refleksi AI menyebut angka yang tidak anda berikan (' + unknown.join(', ') + '). Semak dan buang jika tidak tepat.'] : [];
+      return { reflection: o.reflection, followUp: o.followUp, warnings: warnings, studentsNotAchieved: total - achieved, usage: r.usage };
+    },
+
+    /** Quality checker – returns suggestions only (never approves). */
+    quality: function (p, ctx) {
+      var r0 = p.rphId ? RPH.get({ rphId: p.rphId }, ctx) : (p.data || {});
+      var fields = ['topic', 'contentStandard', 'learningStandard', 'objectives', 'successCriteria', 'setInduction', 'activities', 'closure', 'assessment', 'differentiation', 'reflection'];
+      var body = fields.map(function (f) { return (RPH_FIELD_LABELS[f] || f) + ': ' + (s(r0[f], 2500) || '(kosong)'); }).join('\n');
+      var dur = r0.startTime && r0.endTime ? (Utils.timeToMinutes(r0.endTime) - Utils.timeToMinutes(r0.startTime)) : null;
+      var prompt = [
+        'Analisis kualiti RPH berikut' + (dur ? ' (tempoh ' + dur + ' minit)' : '') + '. Beri cadangan penambahbaikan yang spesifik, bukan kelulusan.',
+        body, '',
+        'Nilai aspek: Kejelasan objektif; Penjajaran SP–objektif; Penjajaran objektif–aktiviti; Kesesuaian aktiviti; Peruntukan masa; Kesesuaian pentaksiran; Kualiti refleksi.',
+        'Pulangkan JSON SAHAJA: {"summary": string, "score": number (1-5), "items":[{"aspect":string,"rating":"BAIK"|"SEDERHANA"|"PERLU_PENAMBAHBAIKAN","comment":string,"suggestion":string}]}'
+      ].join('\n');
+      var r = call({ feature: 'quality', parts: [{ text: prompt }], json: true, temperature: 0.3 }, ctx);
+      var o = validate(parseJson(r.text), { summary: 'string', score: 'number', items: 'array' });
+      var ratings = ['BAIK', 'SEDERHANA', 'PERLU_PENAMBAHBAIKAN'];
+      o.items = o.items.filter(function (i) { return i && typeof i === 'object' && i.aspect; }).map(function (i) {
+        return { aspect: Utils.clean(i.aspect, 100), rating: ratings.indexOf(i.rating) > -1 ? i.rating : 'SEDERHANA', comment: Utils.clean(i.comment, 800), suggestion: Utils.clean(i.suggestion, 800) };
+      });
+      if (!o.items.length) throw new AppError('Respons AI tidak lengkap. Sila cuba lagi.', 'AI_INVALID_RESPONSE');
+      o.score = Math.max(1, Math.min(5, Math.round(o.score)));
+      o.disclaimer = 'Cadangan AI sahaja – bukan keputusan kelulusan. Penyemak dan guru membuat penilaian akhir.';
+      o.usage = r.usage;
+      return o;
+    },
+
+    /** Teaching assistant chat (plain text). */
+    chat: function (p, ctx) {
+      var MODES = {
+        activities: 'Cadangkan aktiviti PdP yang menarik dan berpusatkan murid.', kbat: 'Cadangkan soalan KBAT (aras mengaplikasi, menganalisis, menilai, mencipta) beserta skema ringkas.',
+        pak21: 'Cadangkan aktiviti PAK21 (cth. Gallery Walk, Think-Pair-Share, Round Table) dengan langkah pelaksanaan.', remedial: 'Cadangkan aktiviti pemulihan untuk murid lemah.',
+        enrichment: 'Cadangkan aktiviti pengayaan untuk murid cemerlang.', differentiate: 'Adaptasikan aktiviti untuk murid berkebolehan berbeza (rendah, sederhana, tinggi).',
+        materials: 'Cadangkan bahan bantu mengajar (BBM) yang praktikal dan mudah disediakan.', free: ''
+      };
+      var mode = MODES[p.mode] !== undefined ? p.mode : 'free';
+      var message = s(p.message, 2000);
+      if (!message && mode === 'free') throw new AppError('Sila taip soalan anda.', 'VALIDATION');
+      var c = p.context || {};
+      var history = (Array.isArray(p.history) ? p.history : []).slice(-6).map(function (h) {
+        return (h.role === 'ai' ? 'Pembantu: ' : 'Guru: ') + s(h.text, 1500);
+      }).join('\n');
+      var prompt = [
+        MODES[mode], 'Konteks – Subjek: ' + (s(c.subject, 100) || '-') + '; Kelas: ' + (s(c.className, 60) || '-') + '; Tajuk: ' + (s(c.topic, 300) || '-'),
+        history ? 'Perbualan terdahulu:\n' + history : '', 'Soalan guru: ' + (message || '(ikut arahan di atas)'),
+        'Jawab dengan ringkas dan tersusun (gunakan senarai bernombor / tajuk kecil). Bahasa Melayu Malaysia.'
+      ].filter(String).join('\n');
+      var r = call({ feature: 'chat', parts: [{ text: prompt }], json: false, temperature: 0.7, maxTokens: 2048 }, ctx);
+      var reply = Utils.clean(r.text, 8000);
+      if (!reply) throw new AppError('AI tidak memberikan jawapan. Cuba lagi.', 'AI_EMPTY');
+      return { reply: reply, usage: r.usage };
+    },
+
+    /** OCR/AI timetable extraction from image or PDF (result must be human-verified). */
+    extractTimetable: function (p, ctx) {
+      var mime = String(p.mimeType || '');
+      if (!/^image\/(png|jpe?g|webp)$/.test(mime) && mime !== 'application/pdf') throw new AppError('Jenis fail tidak disokong untuk pengekstrakan AI.', 'VALIDATION');
+      var prompt = [
+        'Ini ialah jadual waktu mengajar guru sekolah menengah Malaysia' + (p.teacherName ? ' (guru: ' + s(p.teacherName, 100) + ')' : '') + '.',
+        'Ekstrak SETIAP sesi mengajar. Gabungkan waktu berturut-turut bagi subjek & kelas yang sama. Abaikan rehat/perhimpunan.',
+        'Masa dalam format 24 jam HH:mm. Hari dalam Bahasa Melayu (Ahad, Isnin, Selasa, Rabu, Khamis, Jumaat, Sabtu).',
+        'Pulangkan JSON SAHAJA: {"teacher": string, "sessions":[{"day":string,"startTime":string,"endTime":string,"subject":string,"className":string,"room":string}]}',
+        'Jangan teka – jika sel tidak jelas, tetap masukkan dengan nilai yang dibaca.'
+      ].join('\n');
+      var r = call({ feature: 'timetable', parts: [{ inline_data: { mime_type: mime, data: String(p.base64).replace(/^data:[^,]+,/, '') } }, { text: prompt }], json: true, temperature: 0.1, maxTokens: 8192 }, ctx);
+      var o = validate(parseJson(r.text), { teacher: 'string', sessions: 'array' }, ['teacher']);
+      o.sessions = o.sessions.filter(function (x) { return x && typeof x === 'object'; }).slice(0, 80).map(function (x) {
+        return { day: Utils.clean(x.day, 20), startTime: Utils.clean(x.startTime, 10), endTime: Utils.clean(x.endTime, 10), subject: Utils.clean(x.subject, 100), className: Utils.clean(x.className, 60), room: Utils.clean(x.room, 40) };
+      });
+      if (!o.sessions.length) throw new AppError('Tiada sesi dikesan dalam fail. Cuba imej yang lebih jelas atau masukkan secara manual.', 'AI_NO_DATA');
+      return o;
+    },
+
+    /* ---------------- administration ---------------- */
+
+    config: function () {
+      var k = key();
+      return { configured: !!k, keyHint: k ? '••••' + k.slice(-4) : '', enabled: !!Settings.get('ai.enabled'), model: Settings.get('ai.model'),
+        temperature: Settings.get('ai.temperature'), maxOutputTokens: Settings.get('ai.maxOutputTokens'), dailyLimitPerUser: Settings.get('ai.dailyLimitPerUser'),
+        features: features(), systemPrompt: Settings.get('ai.systemPrompt') };
+    },
+
+    saveConfig: function (p, ctx) {
+      if (p.apiKey) {
+        var k = String(p.apiKey).trim();
+        if (!/^[A-Za-z0-9_\-]{20,200}$/.test(k)) throw new AppError('Format kunci API tidak sah.', 'VALIDATION');
+        PropertiesService.getScriptProperties().setProperty(PROP.GEMINI_API_KEY, k);
+        Audit.log(ctx, 'AI_KEY_UPDATE', 'SCRIPT_PROPERTIES', 'GEMINI_API_KEY', { keyHint: '••••' + k.slice(-4) });
+      }
+      if (p.removeKey) {
+        PropertiesService.getScriptProperties().deleteProperty(PROP.GEMINI_API_KEY);
+        Audit.log(ctx, 'AI_KEY_REMOVE', 'SCRIPT_PROPERTIES', 'GEMINI_API_KEY', null);
+      }
+      var values = {};
+      ['enabled', 'model', 'temperature', 'maxOutputTokens', 'dailyLimitPerUser', 'systemPrompt', 'features'].forEach(function (f) {
+        if (p[f] !== undefined) values['ai.' + f] = p[f];
+      });
+      if (values['ai.model'] !== undefined && !/^[a-z0-9.\-]{3,60}$/i.test(String(values['ai.model']))) throw new AppError('Nama model tidak sah.', 'VALIDATION');
+      if (Object.keys(values).length) Settings.update({ values: values }, ctx);
+      return api.config();
+    },
+
+    testConnection: function (p, ctx) {
+      var r = call({ feature: null, parts: [{ text: 'Balas dengan JSON {"ok": true, "mesej": "Sambungan berjaya"}' }], json: true, maxTokens: 100 }, null);
+      var o = parseJson(r.text);
+      return { ok: o.ok === true, message: o.mesej || 'OK', model: r.model, usage: r.usage };
+    },
+
+    logs: function (p) {
+      var today = Utils.today(), month = today.slice(0, 7);
+      var users = Utils.indexBy(DB.all('USERS'), 'userId');
+      var rows = DB.all('AI_GENERATION_LOGS').sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; });
+      var agg = { today: { requests: 0, tokens: 0, errors: 0 }, month: { requests: 0, tokens: 0, errors: 0 }, byFeature: {} };
+      rows.forEach(function (l) {
+        var d = String(l.createdAt);
+        [['today', d.slice(0, 10) === today], ['month', d.slice(0, 7) === month]].forEach(function (x) {
+          if (!x[1]) return;
+          agg[x[0]].requests++; agg[x[0]].tokens += l.totalTokens || 0; if (l.status !== 'SUCCESS') agg[x[0]].errors++;
+        });
+        if (d.slice(0, 7) === month) agg.byFeature[l.feature || 'test'] = (agg.byFeature[l.feature || 'test'] || 0) + 1;
+      });
+      return { summary: agg, rows: rows.slice(0, 200).map(function (l) { l.userName = users[l.userId] ? users[l.userId].name : l.userId; return l; }) };
+    }
+  };
+  return api;
+})();

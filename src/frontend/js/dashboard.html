@@ -1,0 +1,225 @@
+<script>
+/* dashboard.js – teacher dashboard, management dashboard, monitoring (teacher / department / panel) */
+
+const Charts = {
+  C: { s1: '#2563EB', s2: '#0D9488', s3: '#D97706', grid: '#EEF2F6' },
+  base(extra) {
+    return Object.assign({ responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, boxHeight: 10, useBorderRadius: true, borderRadius: 3 } }, tooltip: { backgroundColor: '#0B1F3A', padding: 10, cornerRadius: 8 } },
+      scales: { x: { grid: { display: false } }, y: { beginAtZero: true, grid: { color: Charts.C.grid }, ticks: { precision: 0 } } } }, extra || {});
+  },
+  line(canvas, labels, series) {
+    return App.chart(canvas, { type: 'line', data: { labels, datasets: series.map((s) => ({ label: s.label, data: s.data, borderColor: s.color, backgroundColor: s.color, borderWidth: 2, pointRadius: 4, pointHoverRadius: 6, tension: 0.25 })) }, options: Charts.base() });
+  },
+  bars(canvas, labels, data, opts = {}) {
+    const pct = opts.pct;
+    return App.chart(canvas, { type: 'bar', data: { labels, datasets: [{ label: opts.label || '', data, backgroundColor: opts.color || Charts.C.s2, borderRadius: 4, borderSkipped: 'start', maxBarThickness: 28 }] },
+      options: Charts.base({ indexAxis: opts.horizontal ? 'y' : 'x', plugins: { legend: { display: false }, tooltip: { backgroundColor: '#0B1F3A', callbacks: { label: (c) => ' ' + (c.raw === null ? 'Tiada data' : c.raw + (pct ? '%' : '')) } } },
+        scales: opts.horizontal ? { x: { beginAtZero: true, max: pct ? 100 : undefined, grid: { color: Charts.C.grid }, ticks: { callback: (v) => v + (pct ? '%' : '') } }, y: { grid: { display: false } } }
+          : { x: { grid: { display: false } }, y: { beginAtZero: true, max: pct ? 100 : undefined, grid: { color: Charts.C.grid }, ticks: { precision: 0, callback: (v) => v + (pct ? '%' : '') } } } }) });
+  }
+};
+
+const Stat = (icon, cls, val, label, sub) => html`<div class="stat"><div class="s-ico ${cls}">${UI.icon(icon)}</div><div><div class="s-val">${val}</div><div class="s-lbl">${label}</div>${sub ? html`<div class="s-sub">${sub}</div>` : ''}</div></div>`;
+
+/** Opens the editor for a slot (existing RPH or a new one prefilled from the slot). */
+function openSlot(s) {
+  if (s.rphId) return App.go('rph/' + s.rphId);
+  App.go(`rph/new?date=${s.date}&startTime=${s.startTime}&endTime=${s.endTime}&subjectId=${s.subjectId}&classId=${s.classId}`);
+}
+
+App.register('dashboard', {
+  title: 'Papan Pemuka Guru', perm: 'teacher.dashboard',
+  async render(el) {
+    UI.loadingPage(el);
+    const d = await App.api('dashboard.teacher');
+    const u = App.state.user;
+    const hour = Number(D.nowHm().slice(0, 2));
+    const greet = hour < 12 ? 'Selamat pagi' : hour < 15 ? 'Selamat tengah hari' : hour < 19 ? 'Selamat petang' : 'Selamat malam';
+    if (!d.hasTeacherProfile) {
+      el.innerHTML = html`<div class="alert alert-warning">${UI.icon('alert-triangle')}<div>Akaun anda belum dipautkan kepada profil guru. Hubungi pentadbir sistem.</div></div>`; return;
+    }
+    const s = d.summary;
+    const pending = Math.max(0, s.expected - s.submitted - s.missing);
+    const prog = s.expected ? Math.round(s.submitted / s.expected * 100) : 0;
+    el.innerHTML = html`
+      <div class="hero"><div><h1>${greet}, ${u.name}</h1><p>${D.long(d.today)}${d.todayNote ? ' • ' + d.todayNote : ''} • Minggu ${D.show(d.week.from)} – ${D.show(d.week.to)}</p></div>
+        <div class="row"><button class="btn" data-go="rph/new">${UI.icon('plus')} RPH Baharu</button><button class="btn btn-teal" data-go="ai">${UI.icon('sparkles')} Pembantu AI</button></div></div>
+      ${d.weeklyPeriods === 0 ? html`<div class="alert alert-info" style="margin-bottom:16px">${UI.icon('info')}<div>Jadual waktu anda belum diisi. <a href="#/timetable">Tambah jadual waktu</a> supaya RPH dijana secara automatik.</div></div>` : ''}
+      <div class="stats">
+        ${Stat('files', 'ic-navy', s.expected, 'Jumlah RPH minggu ini', d.weeklyPeriods + ' waktu/minggu')}
+        ${Stat('check-circle-2', 'ic-teal', s.submitted, 'Telah dihantar')}
+        ${Stat('hourglass', 'ic-blue', pending, 'Belum dihantar', 'belum lewat')}
+        ${Stat('badge-check', 'ic-green', s.approved, 'Diluluskan')}
+        ${Stat('rotate-ccw', 'ic-amber', s.revision, 'Perlu pembetulan')}
+        ${Stat('alert-octagon', 'ic-red', s.missing, 'Lewat / tidak dihantar')}
+      </div>
+      <div class="grid grid-main">
+        <div class="stack">
+          <div class="card"><div class="card-head"><h2>Jadual Hari Ini</h2><span class="muted small">${D.DAYS[D.dow(d.today)]}</span></div><div class="card-body flush" id="today"></div></div>
+          <div class="card"><div class="card-head"><h2>Kemajuan RPH Minggu Ini</h2><b>${prog}%</b></div><div class="card-body">
+            <div class="progress" style="margin-bottom:18px"><span style="width:${prog}%"></span></div>
+            ${d.weekByDay.length ? html`<div class="week-bars">${d.weekByDay.map((w) => html`<div class="wb ${w.date === d.today ? 'today' : ''}" title="${w.submitted}/${w.expected} dihantar"><div class="bar"><span style="height:${w.expected ? Math.round(w.submitted / w.expected * 100) : 0}%"></span></div><b>${w.day.slice(0, 3)}</b><div>${w.submitted}/${w.expected}</div></div>`)}</div>` : html`<p class="muted">Tiada hari persekolahan minggu ini.</p>`}
+          </div></div>
+          <div class="card"><div class="card-head"><h2>Aktiviti Terkini</h2><a href="#/rph">Lihat semua</a></div><div class="card-body flush" id="recent"></div></div>
+        </div>
+        <div class="stack">
+          <div class="card"><div class="card-head"><h2>Tindakan Pantas</h2></div><div class="card-body"><div class="quick">
+            <button data-go="rph/new">${UI.icon('file-plus-2')}RPH Baharu</button><button data-go="ai">${UI.icon('sparkles')}Jana RPH dengan AI</button>
+            <button data-go="reflection">${UI.icon('message-square-quote')}Tulis Refleksi</button><button data-go="timetable">${UI.icon('clock')}Jadual Waktu</button></div></div></div>
+          <div class="card"><div class="card-head"><h2>Sesi Akan Datang</h2></div><div class="card-body flush" id="upcoming"></div></div>
+          <div class="card"><div class="card-head"><h2>Notifikasi</h2><a href="#/notifications">${d.notifications.unread} belum dibaca</a></div><div class="card-body flush" id="notif"></div></div>
+          <div class="card"><div class="card-head"><h2>Takwim Sekolah</h2><a href="#/calendar">Takwim</a></div><div class="card-body flush" id="events"></div></div>
+          ${d.announcements.length ? html`<div class="card"><div class="card-head"><h2>Pengumuman</h2></div><div>${d.announcements.map((a) => html`<div class="ann ${a.priority === 'HIGH' ? 'high' : ''}"><b>${a.title}</b><p class="small muted" style="white-space:pre-wrap">${a.content}</p></div>`)}</div></div>` : ''}
+        </div>
+      </div>`;
+    el.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => App.go(b.dataset.go));
+    const slotList = (list, emptyMsg) => list.length ? html`<ul class="list">${list.map((x, i) => html`<li class="clickable" data-i="${i}"><div class="time-pill">${x.startTime}<br>${x.endTime}</div><div class="l-main"><b>${x.subjectName} • ${x.className}</b><span>${x.date !== d.today ? D.DAYS[D.dow(x.date)] + ', ' + D.show(x.date) : 'Hari ini'}</span></div>${UI.status(x.status, x.missing)}</li>`)}</ul>` : UI.empty(emptyMsg, '', 'coffee');
+    const bindSlots = (box, list) => box.querySelectorAll('li[data-i]').forEach((li) => li.onclick = () => openSlot(list[+li.dataset.i]));
+    const t = el.querySelector('#today'); t.innerHTML = slotList(d.todaySlots, d.todayIsTeachingDay ? 'Tiada sesi PdP hari ini' : 'Bukan hari persekolahan'); bindSlots(t, d.todaySlots);
+    const up = el.querySelector('#upcoming'); up.innerHTML = slotList(d.upcoming, 'Tiada sesi akan datang'); bindSlots(up, d.upcoming);
+    const rc = el.querySelector('#recent');
+    const ACT = { APPROVED: ['badge-check', 'ic-green', 'meluluskan'], REVISION_REQUIRED: ['rotate-ccw', 'ic-amber', 'memulangkan'], COMMENT: ['message-circle', 'ic-blue', 'mengulas'] };
+    const items = d.recentReviews.map((v) => html`<li class="clickable" data-go="rph/${v.rphId}"><div class="s-ico stat-mini ${ACT[v.action][1]}" style="width:32px;height:32px;border-radius:9px;display:grid;place-items:center">${UI.icon(ACT[v.action][0])}</div><div class="l-main"><b>${v.reviewerName} ${ACT[v.action][2]} RPH anda</b><span>${v.comments || '—'} • ${D.ago(v.createdAt)}</span></div></li>`)
+      .concat(d.recent.map((r) => html`<li class="clickable" data-go="rph/${r.rphId}"><div class="time-pill">${D.show(r.date).slice(0, 5)}</div><div class="l-main"><b>${r.topic || '(Tiada tajuk)'}</b><span>${r.subjectName} • ${r.className} • dikemas kini ${D.ago(r.updatedAt)}</span></div>${UI.status(r.status)}</li>`));
+    rc.innerHTML = items.length ? html`<ul class="list">${items}</ul>` : UI.empty('Belum ada aktiviti', 'RPH yang anda sediakan akan dipaparkan di sini.', 'activity');
+    rc.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => App.go(b.dataset.go));
+    const nb = el.querySelector('#notif');
+    nb.innerHTML = d.notifications.rows.length ? html`<ul class="list">${d.notifications.rows.map((n) => html`<li class="${n.isRead ? '' : 'unread'} ${n.link ? 'clickable' : ''}" data-link="${n.link}"><div class="l-main"><b>${n.title}</b><span>${D.ago(n.createdAt)}</span></div></li>`)}</ul>` : UI.empty('Tiada notifikasi', '', 'bell-off');
+    nb.querySelectorAll('[data-link]').forEach((li) => li.onclick = () => li.dataset.link && (location.hash = li.dataset.link));
+    const ev = el.querySelector('#events');
+    ev.innerHTML = d.events.length ? html`<ul class="list">${d.events.map((e) => html`<li><div class="time-pill">${D.show(e.startDate).slice(0, 5)}</div><div class="l-main"><b>${e.title}</b><span>${e.categoryLabel}${e.rphRequired ? '' : ' • Tiada RPH'}</span></div></li>`)}</ul>` : UI.empty('Tiada acara dalam 45 hari', '', 'calendar');
+    App.setUnread(d.notifications.unread);
+  }
+});
+
+/* ---------------- management ---------------- */
+function periodControls(state, onChange, opts = {}) {
+  const w = html`<div class="row" style="gap:8px">
+    <select class="select" data-period style="width:auto">${UI.options([{ v: 'week', l: 'Minggu' }, { v: 'month', l: 'Bulan' }, { v: 'custom', l: 'Julat tarikh' }], 'v', 'l', state.period)}</select>
+    <input class="input" type="date" data-date value="${state.date}" style="width:auto" title="Tarikh rujukan">
+    <span data-custom class="${state.period === 'custom' ? 'row' : 'hidden'}" style="gap:6px"><input class="input" type="date" data-from value="${state.from || ''}" style="width:auto"> – <input class="input" type="date" data-to value="${state.to || ''}" style="width:auto"></span>
+    ${opts.extra || ''}</div>`;
+  return { html: w, bind(root) {
+    const g = (s) => root.querySelector(s);
+    g('[data-period]').onchange = (e) => { state.period = e.target.value; g('[data-custom]').className = state.period === 'custom' ? 'row' : 'hidden'; g('[data-date]').classList.toggle('hidden', state.period === 'custom'); if (state.period !== 'custom') onChange(); };
+    g('[data-date]').classList.toggle('hidden', state.period === 'custom');
+    g('[data-date]').onchange = (e) => { state.date = e.target.value || D.today(); onChange(); };
+    g('[data-from]').onchange = (e) => { state.from = e.target.value; if (state.from && state.to) onChange(); };
+    g('[data-to]').onchange = (e) => { state.to = e.target.value; if (state.from && state.to) onChange(); };
+  } };
+}
+const mgmtState = { period: 'week', date: D.today(), from: '', to: '' };
+
+App.register('m-dashboard', {
+  title: 'Papan Pemuka Pengurusan', perm: 'management.dashboard',
+  async render(el) {
+    const pc = periodControls(mgmtState, () => App.route());
+    el.innerHTML = html`<div class="page-head"><div><h1>Papan Pemuka Pengurusan</h1><p>Pemantauan pematuhan RPH berdasarkan sesi PdP sebenar.</p></div><div class="page-actions">${pc.html}</div></div><div id="body"></div>`;
+    pc.bind(el);
+    const body = el.querySelector('#body');
+    UI.loadingPage(body);
+    const d = await App.api('dashboard.management', mgmtState);
+    const s = d.summary;
+    body.innerHTML = html`
+      <p class="muted small" style="margin:-8px 0 14px">Tempoh: ${D.show(d.period.from)} – ${D.show(d.period.to)} ${d.scopeAll ? '• Seluruh sekolah' : '• Mengikut skop semakan anda'}</p>
+      <div class="stats">
+        ${Stat('users', 'ic-navy', s.totalTeachers, 'Jumlah guru')}
+        ${Stat('user-check', 'ic-blue', s.activeTeachers, 'Guru aktif (ada PdP)')}
+        ${Stat('files', 'ic-gray', s.expected, 'RPH dijangka')}
+        ${Stat('send', 'ic-teal', s.submitted, 'Telah dihantar', 'Pematuhan ' + UI.pct(s.compliance))}
+        ${Stat('badge-check', 'ic-green', s.approved, 'Diluluskan')}
+        ${Stat('hourglass', 'ic-amber', s.pendingReview, 'Menunggu semakan')}
+        ${Stat('rotate-ccw', 'ic-amber', s.revision, 'Perlu pembetulan')}
+        ${Stat('alert-octagon', 'ic-red', s.missing, 'Tidak dihantar')}
+      </div>
+      <div class="grid grid-2">
+        <div class="card"><div class="card-head"><h2>Trend Mingguan (8 minggu)</h2></div><div class="card-body"><div class="chart-box"><canvas id="c-week" aria-label="Trend mingguan RPH"></canvas></div></div></div>
+        <div class="card"><div class="card-head"><h2>Trend Bulanan – Pematuhan (%)</h2></div><div class="card-body"><div class="chart-box"><canvas id="c-month"></canvas></div></div></div>
+        <div class="card"><div class="card-head"><h2>Pematuhan Mengikut Bidang</h2></div><div class="card-body"><div class="chart-box sm"><canvas id="c-dep"></canvas></div></div></div>
+        <div class="card"><div class="card-head"><h2>Pematuhan Mengikut Panitia</h2></div><div class="card-body"><div class="chart-box sm"><canvas id="c-pnl"></canvas></div></div></div>
+        <div class="card"><div class="card-head"><h2>Keputusan Semakan (tempoh ini)</h2></div><div class="card-body"><div class="chart-box sm"><canvas id="c-rev"></canvas></div></div></div>
+        <div class="card"><div class="card-head"><h2>RPH Menunggu Semakan (tempoh menunggu)</h2></div><div class="card-body"><div class="chart-box sm"><canvas id="c-age"></canvas></div></div></div>
+      </div>
+      <div class="card" style="margin-top:16px"><div class="card-head"><h2>Pematuhan Guru (terendah dahulu)</h2><div class="row"><a href="#/monitoring" class="btn btn-sm">Pemantauan penuh</a></div></div><div id="tbl"></div></div>`;
+    Charts.line(body.querySelector('#c-week'), d.weekly.map((w) => w.label), [
+      { label: 'Dijangka', data: d.weekly.map((w) => w.expected), color: Charts.C.s1 },
+      { label: 'Dihantar', data: d.weekly.map((w) => w.submitted), color: Charts.C.s2 },
+      { label: 'Diluluskan', data: d.weekly.map((w) => w.approved), color: Charts.C.s3 }]);
+    Charts.bars(body.querySelector('#c-month'), d.monthly.map((m) => m.label), d.monthly.map((m) => m.compliance), { pct: true, color: Charts.C.s1, label: 'Pematuhan' });
+    Charts.bars(body.querySelector('#c-dep'), d.departments.map((x) => x.name), d.departments.map((x) => x.compliance), { pct: true, horizontal: true });
+    Charts.bars(body.querySelector('#c-pnl'), d.panels.map((x) => x.name), d.panels.map((x) => x.compliance), { pct: true, horizontal: true });
+    Charts.bars(body.querySelector('#c-rev'), ['Diluluskan', 'Dipulangkan', 'Ulasan'], [d.reviewStats.approved, d.reviewStats.revision, d.reviewStats.comments], { color: Charts.C.s1 });
+    Charts.bars(body.querySelector('#c-age'), Object.keys(d.pendingAging), Object.values(d.pendingAging), { color: Charts.C.s3 });
+    UI.table(body.querySelector('#tbl'), { rows: d.teachers.slice(0, 10), pageSize: 10, columns: teacherCols(), onRow: (r) => teacherReportModal(r.teacherId, r.name) });
+  }
+});
+
+function teacherCols() {
+  return [
+    { key: 'name', label: 'Nama Guru', render: (r) => html`<b>${r.name}</b>` }, { key: 'departmentName', label: 'Bidang' },
+    { key: 'expected', label: 'Dijangka', num: true }, { key: 'submitted', label: 'Dihantar', num: true }, { key: 'approved', label: 'Lulus', num: true },
+    { key: 'missing', label: 'Tidak Dihantar', num: true, render: (r) => r.missing ? html`<b style="color:var(--danger)">${r.missing}</b>` : '0' },
+    { key: 'compliance', label: 'Pematuhan', num: true, render: (r) => r.compliance === null ? '-' : html`<div class="row" style="justify-content:flex-end;gap:8px;flex-wrap:nowrap"><div class="progress ${r.compliance < 75 ? 'blue' : ''}" style="width:70px"><span style="width:${r.compliance}%"></span></div><b>${r.compliance}%</b></div>` },
+    { key: 'lastSubmittedAt', label: 'Hantar Terakhir', render: (r) => D.showDT(r.lastSubmittedAt) }];
+}
+
+async function teacherReportModal(teacherId, name) {
+  const m = UI.modal({ title: 'Laporan Guru – ' + name, size: 'lg', body: html`<div id="trm"></div>` });
+  const box = m.el.querySelector('#trm'); UI.loading(box);
+  try {
+    const rep = await App.api('reports.generate', { type: 'TEACHER', teacherId, period: 'custom', from: mgmtState.from || D.week(mgmtState.date).from, to: mgmtState.to || D.week(mgmtState.date).to, ...(mgmtState.period !== 'custom' ? { period: mgmtState.period, date: mgmtState.date } : {}) });
+    box.innerHTML = html`<p class="muted small">Tempoh ${rep.periodLabel}</p><div class="stats" style="margin-top:10px">${rep.summary.map((c) => html`<div class="stat"><div><div class="s-val">${c.value}</div><div class="s-lbl">${c.label}</div></div></div>`)}</div><div id="trt"></div>`;
+    UI.table(box.querySelector('#trt'), { rows: rep.rows, pageSize: 10, columns: rep.columns.map((c) => c.key === 'statusStr' ? { key: 'statusStr', label: 'Status', render: (r) => UI.status(r.status, r.missing) } : c) });
+    App.icons(box);
+  } catch (e) { UI.error(box, e); }
+}
+
+App.register('monitoring', {
+  title: 'Pemantauan Guru', perm: 'monitoring.view',
+  async render(el) {
+    const ms = await App.master();
+    const f = { departmentId: '', panelId: '', q: '' };
+    const pc = periodControls(mgmtState, () => load());
+    el.innerHTML = html`<div class="page-head"><div><h1>Pemantauan Guru</h1><p>Status penghantaran RPH setiap guru dalam skop anda.</p></div><div class="page-actions"><button class="btn" id="csv">${UI.icon('download')} CSV</button></div></div>
+      <div class="card"><div class="filters">${pc.html}<div class="field"><label>Bidang</label><select class="select" id="f-dep">${UI.options(ms.departments, 'departmentId', 'name', '', 'Semua')}</select></div>
+      <div class="field"><label>Panitia</label><select class="select" id="f-pnl">${UI.options(ms.panels, 'panelId', 'name', '', 'Semua')}</select></div>
+      <div class="field grow search"><label>Carian</label>${UI.icon('search')}<input class="input" id="f-q" placeholder="Nama guru"></div></div><div id="tbl"></div></div>`;
+    pc.bind(el);
+    let data = { rows: [] };
+    const tbl = UI.table(el.querySelector('#tbl'), { rows: [], columns: [teacherCols()[0], teacherCols()[1], { key: 'subjects', label: 'Subjek' }].concat(teacherCols().slice(2)), onRow: (r) => teacherReportModal(r.teacherId, r.name), pageSize: 20 });
+    async function load() {
+      UI.loading(tbl.el.querySelector('[data-tw]'));
+      try { data = await App.api('monitoring.teachers', Object.assign({}, mgmtState, f)); tbl.update(data.rows); }
+      catch (e) { UI.error(tbl.el.querySelector('[data-tw]'), e, load); }
+    }
+    el.querySelector('#f-dep').onchange = (e) => { f.departmentId = e.target.value; load(); };
+    el.querySelector('#f-pnl').onchange = (e) => { f.panelId = e.target.value; load(); };
+    el.querySelector('#f-q').oninput = UI.debounce((e) => { f.q = e.target.value; load(); });
+    el.querySelector('#csv').onclick = () => UI.downloadCsv([{ key: 'name', label: 'Nama Guru' }, { key: 'departmentName', label: 'Bidang' }, { key: 'panelName', label: 'Panitia' }, { key: 'subjects', label: 'Subjek' }, { key: 'expected', label: 'Dijangka' }, { key: 'submitted', label: 'Dihantar' }, { key: 'approved', label: 'Diluluskan' }, { key: 'missing', label: 'Tidak Dihantar' }, { key: 'compliance', label: 'Pematuhan (%)' }, { key: 'lastSubmittedAt', label: 'Hantar Terakhir' }],
+      data.rows, `pemantauan-guru-${data.period ? data.period.from : ''}.csv`, [App.state.settings.schoolName, 'Pemantauan Guru', data.period ? `Tempoh ${D.show(data.period.from)} - ${D.show(data.period.to)}` : '']);
+    load();
+  }
+});
+
+function groupMonitoring(id, title, groupBy, label) {
+  App.register(id, {
+    title, perm: 'monitoring.view',
+    async render(el) {
+      const pc = periodControls(mgmtState, () => App.route());
+      el.innerHTML = html`<div class="page-head"><div><h1>${title}</h1><p>Pematuhan RPH mengikut ${label.toLowerCase()}. Klik baris untuk melihat ahli.</p></div><div class="page-actions">${pc.html}</div></div>
+        <div class="grid grid-2" style="margin-bottom:16px"><div class="card"><div class="card-head"><h2>Pematuhan (%)</h2></div><div class="card-body"><div class="chart-box sm"><canvas id="cg"></canvas></div></div></div>
+        <div class="card"><div class="card-head"><h2>Ringkasan</h2></div><div class="card-body" id="sum"></div></div></div><div class="card" id="tbl"></div>`;
+      pc.bind(el);
+      UI.loading(el.querySelector('#tbl'));
+      const d = await App.api('monitoring.groups', Object.assign({ groupBy }, mgmtState));
+      Charts.bars(el.querySelector('#cg'), d.rows.map((r) => r.name), d.rows.map((r) => r.compliance), { pct: true, horizontal: true });
+      el.querySelector('#sum').innerHTML = html`<dl class="kv"><dt>Tempoh</dt><dd>${D.show(d.period.from)} – ${D.show(d.period.to)}</dd><dt>${label}</dt><dd>${d.rows.length}</dd><dt>RPH dijangka</dt><dd>${d.summary.expected}</dd><dt>Dihantar</dt><dd>${d.summary.submitted}</dd><dt>Tidak dihantar</dt><dd>${d.summary.missing}</dd><dt>Pematuhan keseluruhan</dt><dd>${UI.pct(d.summary.compliance)}</dd></dl>`;
+      UI.table(el.querySelector('#tbl'), { rows: d.rows, columns: [{ key: 'name', label, render: (r) => html`<b>${r.name}</b>` }, { key: 'teachers', label: 'Guru', num: true }, { key: 'expected', label: 'Dijangka', num: true }, { key: 'submitted', label: 'Dihantar', num: true }, { key: 'approved', label: 'Lulus', num: true }, { key: 'missing', label: 'Tidak Dihantar', num: true }, { key: 'compliance', label: 'Pematuhan', num: true, render: (r) => UI.pct(r.compliance) }],
+        onRow: (g) => { const m = UI.modal({ title: label + ': ' + g.name, size: 'lg', body: html`<div id="mem"></div>` }); UI.table(m.el.querySelector('#mem'), { rows: g.members, columns: teacherCols(), onRow: (t) => { m.close(); teacherReportModal(t.teacherId, t.name); } }); } });
+    }
+  });
+}
+groupMonitoring('departments', 'Pemantauan Bidang', 'department', 'Bidang');
+groupMonitoring('panels', 'Pemantauan Panitia', 'panel', 'Panitia');
+</script>

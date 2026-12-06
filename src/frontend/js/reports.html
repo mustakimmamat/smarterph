@@ -1,0 +1,112 @@
+<script>
+/* reports.js – management reports (8 types) and teacher's own report. Exports: PDF & Excel (server), CSV (client). */
+
+const REPORT_TYPES = [
+  ['WEEKLY_SCHOOL', 'Laporan RPH Mingguan Sekolah', 'calendar-days'], ['MONTHLY_SCHOOL', 'Laporan RPH Bulanan Sekolah', 'calendar'],
+  ['TEACHER', 'Laporan RPH Individu Guru', 'user'], ['DEPARTMENT', 'Laporan RPH Mengikut Bidang', 'building-2'], ['PANEL', 'Laporan RPH Mengikut Panitia', 'layers'],
+  ['REVIEW', 'Laporan Semakan RPH', 'clipboard-check'], ['MISSING', 'Laporan RPH Tidak Dihantar', 'alert-octagon'], ['COMPLIANCE', 'Laporan Pematuhan RPH', 'trophy']
+];
+
+function reportView(rep, el) {
+  el.innerHTML = html`<div class="report-head"><div><div class="small muted">${rep.school}</div><h2 style="margin:2px 0">${rep.title}</h2>
+      <div class="small muted">Tempoh: ${rep.periodLabel}${rep.subject ? html` • ${rep.subject.name}${rep.subject.department ? ' (' + rep.subject.department + ')' : ''}` : ''} • Dijana ${D.showDT(rep.generatedAt)} oleh ${rep.generatedBy}</div></div></div>
+    ${rep.summary.length ? html`<div class="stats" style="margin:14px 0">${rep.summary.map((s) => html`<div class="stat"><div><div class="s-val">${s.value}</div><div class="s-lbl">${s.label}</div></div></div>`)}</div>` : ''}
+    ${rep.charts && rep.charts.departments && rep.charts.departments.length ? html`<div class="card" style="box-shadow:none;margin-bottom:14px"><div class="card-head"><h2>Pematuhan mengikut bidang</h2></div><div class="card-body"><div class="chart-box" style="height:${Math.max(160, rep.charts.departments.length * 38)}px"><canvas id="rc"></canvas></div></div></div>` : ''}
+    ${rep.reviewers && rep.reviewers.length ? html`<div class="card" style="box-shadow:none;margin-bottom:14px"><div class="card-head"><h2>Ringkasan penyemak</h2></div><div class="card-body flush table-wrap"><table class="tbl"><thead><tr><th>Penyemak</th><th class="num">Diluluskan</th><th class="num">Dipulangkan</th></tr></thead><tbody>${rep.reviewers.map((r) => html`<tr><td>${r.name}</td><td class="num">${r.approved}</td><td class="num">${r.returned}</td></tr>`)}</tbody></table></div></div>` : ''}
+    <div id="rt"></div>`;
+  const cols = rep.columns.map((c) => ({ key: c.key, label: c.label, num: c.num }));
+  UI.table(el.querySelector('#rt'), { rows: rep.rows, columns: cols, search: true, pageSize: 25, empty: UI.empty('Tiada rekod untuk tempoh ini', '', 'file-search') });
+  const rc = el.querySelector('#rc');
+  if (rc) Charts.bars(rc, rep.charts.departments.map((x) => x.label), rep.charts.departments.map((x) => x.value), { horizontal: true, pct: true, label: 'Pematuhan', color: Charts.C.s1 });
+  App.icons(el);
+}
+
+function exportButtons(getParams, getRep) {
+  return {
+    html: html`<div class="row" style="gap:6px"><button class="btn btn-sm" data-x="pdf">${UI.icon('file-down')} PDF</button><button class="btn btn-sm" data-x="xlsx">${UI.icon('sheet')} Excel</button><button class="btn btn-sm" data-x="csv">${UI.icon('file-spreadsheet')} CSV</button></div>`,
+    bind(root) {
+      root.querySelectorAll('[data-x]').forEach((b) => b.onclick = (e) => UI.busy(e.currentTarget, async () => {
+        const rep = getRep(); if (!rep) return UI.toast('Jana laporan dahulu.', 'warning');
+        try {
+          if (b.dataset.x === 'csv') {
+            const header = [rep.school, rep.title, 'Tempoh: ' + rep.periodLabel, 'Dijana: ' + D.showDT(rep.generatedAt) + ' oleh ' + rep.generatedBy, ''];
+            return UI.downloadCsv(rep.columns, rep.rows, `${rep.title.replace(/\s+/g, '_')}_${rep.period.from}_${rep.period.to}.csv`, header);
+          }
+          const f = await App.api(b.dataset.x === 'pdf' ? 'reports.exportPdf' : 'reports.exportXlsx', getParams(), { noRetry: true });
+          UI.download(f.base64, f.filename, f.mimeType);
+        } catch (err) { UI.toast(err.message, 'error', 6000); }
+      }));
+    }
+  };
+}
+
+App.register('reports', {
+  title: 'Laporan & Analitik', perm: 'reports.view',
+  async render(el, { query }) {
+    const type = query.type || 'WEEKLY_SCHOOL';
+    const teachers = await App.api('users.teacherOptions');
+    const st = { type, period: type === 'MONTHLY_SCHOOL' ? 'month' : 'week', date: D.today(), from: '', to: '', teacherId: query.teacherId || '' };
+    const fixed = type === 'WEEKLY_SCHOOL' || type === 'MONTHLY_SCHOOL';
+    let rep = null;
+    const pc = periodControls(st, () => {}, {});
+    const ex = exportButtons(() => Object.assign({}, st, { period: fixed ? undefined : st.period }), () => rep);
+    el.innerHTML = html`<div class="page-head"><div><h1>Laporan & Analitik</h1><p>Semua angka dikira terus daripada pangkalan data mengikut skop anda.</p></div></div>
+      <div class="report-layout">
+        <div class="card"><ul class="list">${REPORT_TYPES.map(([k, l, i]) => html`<li class="clickable ${k === type ? 'active' : ''}" data-type="${k}">${UI.icon(i)}<div class="l-main"><b class="wrap">${l}</b></div></li>`)}</ul></div>
+        <div class="card"><div class="card-body"><div class="filters" style="align-items:flex-end">
+          ${fixed ? html`<div class="field"><label>${type === 'WEEKLY_SCHOOL' ? 'Minggu bagi tarikh' : 'Bulan bagi tarikh'}</label><input type="date" class="input" id="d" value="${st.date}"></div>` : html`<div class="field"><label>Tempoh</label>${pc.html}</div>`}
+          ${type === 'TEACHER' ? html`<div class="field"><label>Guru <span class="req">*</span></label><select class="select" id="t">${UI.options(teachers, 'teacherId', 'name', st.teacherId, '— Pilih guru —')}</select></div>` : ''}
+          <div class="field"><button class="btn btn-primary" id="gen">${UI.icon('play')} Jana Laporan</button></div><span style="flex:1"></span><div class="field">${ex.html}</div>
+        </div><div id="out" style="margin-top:16px">${UI.empty('Pilih tetapan dan tekan "Jana Laporan"', '', 'pie-chart')}</div></div></div>
+      </div>`;
+    el.querySelectorAll('[data-type]').forEach((li) => li.onclick = () => App.go('reports?type=' + li.dataset.type));
+    if (!fixed) pc.bind(el);
+    ex.bind(el);
+    const out = el.querySelector('#out');
+    const gen = () => UI.busy(el.querySelector('#gen'), async () => {
+      if (fixed) st.date = el.querySelector('#d').value || D.today();
+      if (type === 'TEACHER') { st.teacherId = el.querySelector('#t').value; if (!st.teacherId) return UI.toast('Sila pilih guru.', 'warning'); }
+      if (!fixed && st.period === 'custom' && (!st.from || !st.to)) return UI.toast('Pilih tarikh mula dan tamat.', 'warning');
+      UI.loading(out, 6);
+      try { rep = await App.api('reports.generate', Object.assign({}, st, { period: fixed ? undefined : st.period })); reportView(rep, out); }
+      catch (err) { UI.error(out, err, gen); }
+    });
+    el.querySelector('#gen').onclick = gen;
+    if (type !== 'TEACHER' || st.teacherId) gen();
+  }
+});
+
+App.register('my-reports', {
+  title: 'Laporan Saya', perm: 'reports.own',
+  async render(el) {
+    const st = { period: 'month', date: D.today(), from: '', to: '' };
+    let rep = null, chartObj = null;
+    const pc = periodControls(st, () => load());
+    const ex = exportButtons(() => Object.assign({ type: 'MY' }, st), () => rep);
+    el.innerHTML = html`<div class="page-head"><div><h1>Laporan Saya</h1><p>Prestasi penghantaran RPH anda berdasarkan jadual waktu dan takwim sekolah.</p></div><div class="page-actions">${pc.html}${ex.html}</div></div>
+      <div class="grid grid-main"><div class="card"><div class="card-body" id="out"></div></div><div class="card"><div class="card-head"><h2>Mengikut subjek & kelas</h2></div><div class="card-body" id="cs-wrap"></div></div></div>`;
+    pc.bind(el); ex.bind(el);
+    const out = el.querySelector('#out');
+    const load = async () => {
+      UI.loading(out, 6);
+      try {
+        rep = await App.api('reports.my', st);
+        reportView(rep, out);
+        if (chartObj) { try { chartObj.destroy(); } catch (e) { /* ignore */ } chartObj = null; }
+        const wrap = el.querySelector('#cs-wrap');
+        wrap.innerHTML = '<div class="chart-box" style="height:260px"><canvas id="cs"></canvas></div><div id="cs-tbl"></div>';
+        const cs = wrap.querySelector('#cs');
+        if (rep.bySubject.length) {
+          chartObj = App.chart(cs, { type: 'bar', data: { labels: rep.bySubject.map((x) => x.label), datasets: [
+            { label: 'Dijangka', data: rep.bySubject.map((x) => x.expected), backgroundColor: Charts.C.s1, borderRadius: 4, maxBarThickness: 22 },
+            { label: 'Dihantar', data: rep.bySubject.map((x) => x.submitted), backgroundColor: Charts.C.s2, borderRadius: 4, maxBarThickness: 22 },
+            { label: 'Diluluskan', data: rep.bySubject.map((x) => x.approved), backgroundColor: Charts.C.s3, borderRadius: 4, maxBarThickness: 22 }] }, options: Charts.base() });
+          el.querySelector('#cs-tbl').innerHTML = html`<table class="tbl" style="margin-top:12px"><thead><tr><th>Subjek • Kelas</th><th class="num">Dijangka</th><th class="num">Dihantar</th><th class="num">Lulus</th></tr></thead><tbody>${rep.bySubject.map((x) => html`<tr><td>${x.label}</td><td class="num">${x.expected}</td><td class="num">${x.submitted}</td><td class="num">${x.approved}</td></tr>`)}</tbody></table>`.s;
+        } else wrap.innerHTML = UI.empty('Tiada slot PdP dalam tempoh ini', '', 'bar-chart-3').s;
+        App.icons(el);
+      } catch (err) { UI.error(out, err, load); }
+    };
+    await load();
+  }
+});
+</script>

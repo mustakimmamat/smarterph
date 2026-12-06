@@ -1,0 +1,188 @@
+<script>
+/* review.js – RPH review queue, review detail, review history, digital signature */
+
+const reviewState = { status: '', teacherId: '', subjectId: '', from: '', to: '' };
+
+App.register('review', {
+  title: (segs) => segs[1] ? 'Semak RPH' : 'Semakan RPH', perm: 'review.rph',
+  async render(el, { params }) {
+    if (params[0]) return reviewDetail(el, params[0]);
+    const [ms, teachers] = await Promise.all([App.master(), App.api('users.teacherOptions')]);
+    el.innerHTML = html`<div class="page-head"><div><h1>Semakan RPH</h1><p>RPH yang dihantar oleh guru di bawah skop semakan anda. Paling lama menunggu dipaparkan dahulu.</p></div>
+      <div class="page-actions"><button class="btn hidden" id="bulk">${UI.icon('check-check')} Luluskan dipilih (<span id="nsel">0</span>)</button></div></div>
+      <div class="card"><div class="card-body"><div class="filters">
+        <div class="field"><label>Status</label><select class="select" id="f-status"><option value="">Menunggu semakan</option><option value="SUBMITTED">Dihantar</option><option value="UNDER_REVIEW">Dalam semakan</option><option value="APPROVED">Diluluskan</option><option value="REVISION_REQUIRED">Perlu pembetulan</option></select></div>
+        <div class="field"><label>Guru</label><select class="select" id="f-teacher">${UI.options(teachers, 'teacherId', 'name', reviewState.teacherId, 'Semua guru')}</select></div>
+        <div class="field"><label>Subjek</label><select class="select" id="f-subject">${UI.options(ms.subjects, 'subjectId', 'name', reviewState.subjectId, 'Semua subjek')}</select></div>
+        <div class="field"><label>Dari</label><input type="date" class="input" id="f-from" value="${reviewState.from}"></div>
+        <div class="field"><label>Hingga</label><input type="date" class="input" id="f-to" value="${reviewState.to}"></div>
+      </div></div><div id="tbl"></div></div>`;
+    el.querySelector('#f-status').value = reviewState.status;
+    const selected = new Set();
+    let data = null, table = null;
+    const bulkBtn = el.querySelector('#bulk');
+    const refreshSel = () => { el.querySelector('#nsel').textContent = selected.size; bulkBtn.classList.toggle('hidden', !selected.size); };
+    const load = async () => {
+      ['status', 'teacher', 'subject', 'from', 'to'].forEach((k) => { reviewState[k === 'teacher' ? 'teacherId' : k === 'subject' ? 'subjectId' : k] = el.querySelector('#f-' + k).value; });
+      UI.loading(el.querySelector('#tbl'));
+      data = await App.api('review.queue', reviewState);
+      selected.clear(); refreshSel();
+      const selectable = (r) => data.canApprove && ['SUBMITTED', 'UNDER_REVIEW'].includes(r.status);
+      table = UI.table(el.querySelector('#tbl'), {
+        rows: data.rows, search: true, searchKeys: ['teacherName', 'subjectName', 'className', 'topic'], pageSize: 20,
+        empty: UI.empty('Tiada RPH untuk disemak', 'Semua RPH dalam skop anda telah disemak.', 'clipboard-check'),
+        onRow: (r) => App.go('review/' + r.rphId),
+        columns: [
+          { label: '', sortable: false, width: '36px', render: (r) => selectable(r) ? html`<input type="checkbox" class="sel" value="${r.rphId}" aria-label="Pilih" ${selected.has(r.rphId) ? raw('checked') : ''}>` : '' },
+          { key: 'teacherName', label: 'Guru', render: (r) => html`<b>${r.teacherName}</b><div class="small muted">${r.departmentName}</div>` },
+          { key: 'date', label: 'Tarikh PdP', render: (r) => html`${D.show(r.date)}<div class="small muted">${r.day} ${r.startTime}–${r.endTime}</div>` },
+          { key: 'subjectName', label: 'Subjek / Kelas', render: (r) => html`${r.subjectName}<div class="small muted">${r.className}</div>` },
+          { key: 'topic', label: 'Tajuk', render: (r) => html`${r.topic || '-'}${r.aiAssisted ? html` <span class="badge b-teal plain" title="Dibantu AI">AI</span>` : ''}` },
+          { key: 'submittedAt', label: 'Dihantar', render: (r) => html`${D.showDT(r.submittedAt)}${['SUBMITTED', 'UNDER_REVIEW'].includes(r.status) && r.waitingDays > 3 ? html`<div class="small" style="color:var(--danger)">${r.waitingDays} hari menunggu</div>` : ''}` },
+          { key: 'status', label: 'Status', render: (r) => UI.status(r.status) }
+        ]
+      });
+      table.onDraw = (view, tw) => tw.querySelectorAll('.sel').forEach((c) => c.onchange = () => { c.checked ? selected.add(c.value) : selected.delete(c.value); refreshSel(); });
+      table.update(data.rows);
+    };
+    el.querySelectorAll('.filters select, .filters input').forEach((i) => i.onchange = () => load().catch((e) => UI.error(el.querySelector('#tbl'), e, load)));
+    bulkBtn.onclick = async () => {
+      const comments = await UI.prompt({ title: `Luluskan ${selected.size} RPH`, label: 'Ulasan (pilihan) – akan direkodkan untuk setiap RPH', required: false, confirmText: 'Luluskan semua' });
+      if (comments === null) return;
+      await UI.busy(bulkBtn, async () => {
+        try { const r = await App.api('review.bulkApprove', { rphIds: [...selected], comments, useSignature: true }); UI.toast(`${r.approved} RPH diluluskan.${r.failed && r.failed.length ? ' ' + r.failed.length + ' gagal.' : ''}`, r.failed && r.failed.length ? 'warning' : 'success', 6000); load(); }
+        catch (err) { UI.toast(err.message, 'error'); }
+      });
+    };
+    await load();
+  }
+});
+
+function readField(label, value) {
+  return html`<div class="read-field"><div class="lbl">${label}</div><div class="val ${value ? '' : 'empty'}">${value || 'Tidak diisi'}</div></div>`;
+}
+
+async function reviewDetail(el, rphId) {
+  const r = await App.api('rph.get', { rphId });
+  const p = r.permissions;
+  el.innerHTML = html`<div class="page-head"><div><a href="#/review" class="small">${UI.icon('arrow-left')} Kembali ke senarai</a><h1>${r.subjectName} • ${r.className}</h1>
+      <p>${r.teacherName} • ${D.long(r.date)} • ${r.startTime}–${r.endTime} • Versi ${r.versionNo || 1}</p></div>
+      <div class="page-actions">${UI.status(r.status)}<button class="btn" id="print">${UI.icon('printer')} Cetak</button>${App.can(['rph.ai', 'review.rph']) ? html`<button class="btn" id="aiq">${UI.icon('sparkles')} Analisis AI</button>` : ''}</div></div>
+    ${r.missingRequired && r.missingRequired.length ? html`<div class="alert alert-warning" style="margin-bottom:14px">${UI.icon('alert-triangle')} Medan wajib belum lengkap: ${r.missingRequired.map((k) => RPH_LABELS[k] || k).join(', ')}</div>` : ''}
+    <div class="grid grid-main">
+      <div class="stack">
+        <div class="card"><div class="card-body">${readField('Tajuk', r.topic)}${r.aiAssisted ? html`<span class="badge b-teal plain">${UI.icon('sparkles')} Dibantu AI</span>` : ''}</div></div>
+        ${RPH_SECTIONS.map((s) => html`<div class="card"><div class="card-head"><h2>${UI.icon(s.icon)} ${s.title}</h2></div><div class="card-body">${s.fields.map((f) => readField(f[1], r[f[0]]))}</div></div>`)}
+        <div class="card"><div class="card-head"><h2>${UI.icon('message-square-quote')} Refleksi</h2></div><div class="card-body">
+          ${r.studentsTotal !== '' && r.studentsTotal !== null && r.studentsTotal !== undefined ? html`<p class="small">Murid menguasai: <b>${r.studentsAchieved}/${r.studentsTotal}</b></p>` : ''}
+          ${readField('Refleksi', r.reflection)}${readField('Tindakan susulan', r.followUp)}</div></div>
+        ${r.materialsFiles && r.materialsFiles.length ? html`<div class="card"><div class="card-head"><h2>${UI.icon('paperclip')} Bahan PdP</h2></div><ul class="list">${r.materialsFiles.map((m) => html`<li class="clickable" data-mat="${m.materialId}"><div class="l-main"><b>${m.title}</b><span>${m.fileName || m.link}</span></div>${UI.icon(m.link && !m.fileName ? 'external-link' : 'download')}</li>`)}</ul></div>` : ''}
+      </div>
+      <div class="stack">
+        ${p.canReview ? html`<div class="card"><div class="card-head"><h2>Keputusan Semakan</h2></div><div class="card-body stack">
+          <div class="field"><label>Ulasan penyemak</label><textarea class="textarea" id="cm" rows="5" maxlength="2000" placeholder="Ulasan / cadangan penambahbaikan (wajib jika dipulangkan, min. 5 aksara)"></textarea></div>
+          ${p.canApprove ? html`<label class="check"><input type="checkbox" id="usesig" ${App.state.user.hasSignature ? raw('checked') : raw('disabled')}> Sertakan tandatangan digital saya</label>${!App.state.user.hasSignature ? html`<p class="small muted" style="margin:0">Belum ada tandatangan. <a href="#/approval">Muat naik tandatangan</a>.</p>` : ''}` : ''}
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            ${p.canApprove ? html`<button class="btn btn-success grow" id="approve">${UI.icon('check-circle-2')} Luluskan</button><button class="btn btn-danger grow" id="return">${UI.icon('undo-2')} Pulangkan</button>` : ''}
+            <button class="btn grow" id="comment">${UI.icon('message-circle')} Ulasan sahaja</button></div>
+          ${!p.canApprove ? html`<p class="small muted" style="margin:0">Peranan anda boleh mengulas tetapi tidak meluluskan.</p>` : ''}
+        </div></div>` : html`<div class="alert alert-info">${UI.icon('info')} RPH ini ${r.status === 'APPROVED' ? 'telah diluluskan' : r.status === 'REVISION_REQUIRED' ? 'menunggu pembetulan oleh guru' : 'tidak dalam status semakan'}.</div>`}
+        <div class="card"><div class="card-head"><h2>Sejarah Semakan</h2></div><div class="card-body">${r.reviews.length ? reviewTimeline(r.reviews) : html`<p class="muted small">Tiada rekod.</p>`}</div></div>
+      </div>
+    </div>`;
+  el.querySelector('#print').onclick = (e) => UI.busy(e.currentTarget, async () => { try { UI.printHtml((await App.api('rph.printHtml', { rphId })).html); } catch (err) { UI.toast(err.message, 'error'); } });
+  const aiq = el.querySelector('#aiq'); if (aiq) aiq.onclick = () => AIUI.qualityDialog({ rphId });
+  el.querySelectorAll('[data-mat]').forEach((li) => li.onclick = async () => {
+    try { const f = await App.api('materials.download', { materialId: li.dataset.mat }); if (f.link) window.open(f.link, '_blank', 'noopener'); else UI.download(f.base64, f.name, f.mimeType); } catch (err) { UI.toast(err.message, 'error'); }
+  });
+  if (!p.canReview) return;
+  // Mark as UNDER_REVIEW on open (server validates scope & state).
+  if (r.status === 'SUBMITTED') App.api('review.start', { rphId }).then(() => { const b = el.querySelector('.page-actions .badge'); if (b) b.outerHTML = UI.status('UNDER_REVIEW').s; r.status = 'UNDER_REVIEW'; }).catch(() => {});
+  const cm = el.querySelector('#cm');
+  const after = (msg) => { UI.toast(msg, 'success'); App.refreshUnread(); App.go('review'); };
+  const handle = (err) => { if (err.code === 'STALE') { UI.toast(err.message, 'warning', 7000); setTimeout(() => App.route(), 800); } else UI.toast(err.message, 'error'); };
+  const ap = el.querySelector('#approve');
+  if (ap) ap.onclick = (e) => UI.busy(e.currentTarget, async () => {
+    if (!(await UI.confirm({ title: 'Luluskan RPH', message: `Luluskan RPH ${r.subjectName} ${r.className} (${D.show(r.date)}) oleh ${r.teacherName}?`, confirmText: 'Luluskan' }))) return;
+    try { await App.api('review.approve', { rphId, comments: cm.value, useSignature: el.querySelector('#usesig').checked, expectedVersion: r.versionNo }); after('RPH diluluskan.'); } catch (err) { handle(err); }
+  });
+  const rt = el.querySelector('#return');
+  if (rt) rt.onclick = (e) => UI.busy(e.currentTarget, async () => {
+    if (cm.value.trim().length < 5) { cm.closest('.field').classList.add('invalid'); cm.focus(); return UI.toast('Sila nyatakan ulasan pembetulan (min. 5 aksara).', 'warning'); }
+    try { await App.api('review.return', { rphId, comments: cm.value }); after('RPH dipulangkan kepada guru untuk pembetulan.'); } catch (err) { handle(err); }
+  });
+  el.querySelector('#comment').onclick = (e) => UI.busy(e.currentTarget, async () => {
+    if (!cm.value.trim()) { cm.focus(); return UI.toast('Sila taip ulasan.', 'warning'); }
+    try { await App.api('review.comment', { rphId, comments: cm.value }); UI.toast('Ulasan direkodkan.', 'success'); App.route(); } catch (err) { handle(err); }
+  });
+}
+
+/* ---------------- review history (append-only) ---------------- */
+App.register('review-history', {
+  title: 'Sejarah Semakan', perm: 'review.history',
+  async render(el) {
+    const teachers = await App.api('users.teacherOptions');
+    const st = { from: D.add(D.today(), -30), to: D.today(), action: '', teacherId: '' };
+    el.innerHTML = html`<div class="page-head"><div><h1>Sejarah Semakan</h1><p>Rekod kekal semua tindakan semakan (tidak boleh dipadam atau diubah).</p></div><div class="page-actions"><button class="btn" id="csv">${UI.icon('file-spreadsheet')} Eksport CSV</button></div></div>
+      <div class="card"><div class="card-body"><div class="filters">
+        <div class="field"><label>Dari</label><input type="date" class="input" id="from" value="${st.from}"></div><div class="field"><label>Hingga</label><input type="date" class="input" id="to" value="${st.to}"></div>
+        <div class="field"><label>Tindakan</label><select class="select" id="action"><option value="">Semua</option><option value="SUBMITTED">Dihantar</option><option value="RESUBMITTED">Dihantar semula</option><option value="UNDER_REVIEW">Mula disemak</option><option value="APPROVED">Diluluskan</option><option value="REVISION_REQUIRED">Dipulangkan</option><option value="COMMENT">Ulasan</option></select></div>
+        <div class="field"><label>Guru</label><select class="select" id="teacherId">${UI.options(teachers, 'teacherId', 'name', '', 'Semua guru')}</select></div>
+      </div></div><div id="tbl"></div></div>`;
+    const L = { SUBMITTED: 'Dihantar', RESUBMITTED: 'Dihantar semula', UNDER_REVIEW: 'Mula disemak', APPROVED: 'Diluluskan', REVISION_REQUIRED: 'Dipulangkan', COMMENT: 'Ulasan' };
+    const cols = [
+      { key: 'createdAt', label: 'Masa', render: (v) => D.showDT(v.createdAt) }, { key: 'action', label: 'Tindakan', render: (v) => html`<span class="badge ${v.action === 'APPROVED' ? 'b-green' : v.action === 'REVISION_REQUIRED' ? 'b-red' : 'b-gray'}">${L[v.action] || v.action}</span>` },
+      { key: 'teacherName', label: 'Guru' }, { key: 'rphDate', label: 'Tarikh RPH', render: (v) => D.show(v.rphDate) }, { key: 'subjectName', label: 'Subjek / Kelas', render: (v) => html`${v.subjectName}<div class="small muted">${v.className}</div>` },
+      { key: 'reviewerName', label: 'Oleh' }, { key: 'comments', label: 'Ulasan', render: (v) => html`<span class="small" style="white-space:pre-wrap">${v.comments || '-'}</span>` }
+    ];
+    let rows = [];
+    const load = async () => {
+      ['from', 'to', 'action', 'teacherId'].forEach((k) => st[k] = el.querySelector('#' + k).value);
+      UI.loading(el.querySelector('#tbl'));
+      rows = (await App.api('review.history', st)).rows;
+      UI.table(el.querySelector('#tbl'), { rows, columns: cols, search: true, pageSize: 25, onRow: (v) => App.go('review/' + v.rphId), empty: UI.empty('Tiada rekod semakan', 'Cuba ubah julat tarikh.', 'history') });
+    };
+    el.querySelectorAll('.filters input, .filters select').forEach((i) => i.onchange = load);
+    el.querySelector('#csv').onclick = () => UI.downloadCsv([{ key: 'createdAt', label: 'Masa' }, { key: 'action', label: 'Tindakan' }, { key: 'teacherName', label: 'Guru' }, { key: 'rphDate', label: 'Tarikh RPH' }, { key: 'subjectName', label: 'Subjek' }, { key: 'className', label: 'Kelas' }, { key: 'reviewerName', label: 'Oleh' }, { key: 'comments', label: 'Ulasan' }],
+      rows.map((v) => Object.assign({}, v, { createdAt: D.showDT(v.createdAt), rphDate: D.show(v.rphDate), action: L[v.action] || v.action })), `sejarah-semakan-${st.from}-${st.to}.csv`);
+    await load();
+  }
+});
+
+/* ---------------- digital signature ---------------- */
+App.register('approval', {
+  title: 'Pengesahan Digital', perm: 'approval.sign',
+  async render(el) {
+    const sig = await App.api('profile.signature');
+    el.innerHTML = html`<div class="page-head"><div><h1>Pengesahan Digital</h1><p>Tandatangan anda dipaparkan pada PDF RPH yang anda luluskan (jika dipilih semasa meluluskan).</p></div></div>
+      <div class="grid grid-2"><div class="card"><div class="card-head"><h2>Tandatangan Semasa</h2></div><div class="card-body stack">
+        <div class="sig-preview" id="prev">${sig.dataUri ? html`<img src="${sig.dataUri}" alt="Tandatangan">` : html`<span class="muted small">Tiada tandatangan</span>`}</div>
+        <p class="small muted">${App.state.user.name} • ${App.state.user.roleName}</p></div></div>
+      <div class="card"><div class="card-head"><h2>Muat Naik Tandatangan</h2></div><div class="card-body stack">
+        <label class="drop" id="drop">${UI.icon('upload-cloud')}<div><b>Pilih imej tandatangan</b></div><div class="small">PNG / JPEG, latar putih atau lutsinar, maks. 1 MB</div><input type="file" accept="image/png,image/jpeg" id="file" hidden></label>
+        <p class="small muted">Atau lukis tandatangan:</p><canvas id="pad" width="460" height="140" style="border:1px solid var(--border);border-radius:10px;background:#fff;width:100%;touch-action:none"></canvas>
+        <div class="row" style="gap:8px"><button class="btn" id="clr">${UI.icon('eraser')} Padam lukisan</button><button class="btn btn-primary" id="savepad">${UI.icon('save')} Simpan lukisan</button></div></div></div></div>`;
+    const upload = async (payload) => {
+      try { const r = await App.api('profile.uploadSignature', payload); el.querySelector('#prev').innerHTML = html`<img src="${r.dataUri}" alt="Tandatangan">`.s; App.state.user.hasSignature = true; UI.toast('Tandatangan disimpan.', 'success'); }
+      catch (err) { UI.toast(err.message, 'error'); }
+    };
+    el.querySelector('#file').onchange = async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      if (!/^image\/(png|jpeg)$/.test(f.type)) return UI.toast('Hanya PNG atau JPEG.', 'warning');
+      try { await upload(await UI.readFile(f, 1)); } catch (err) { UI.toast(err.message, 'error'); }
+    };
+    const pad = el.querySelector('#pad'), ctx = pad.getContext('2d');
+    let drawing = false, dirty = false;
+    ctx.lineWidth = 2.2; ctx.lineCap = 'round'; ctx.strokeStyle = '#0B1F3A';
+    const pos = (e) => { const b = pad.getBoundingClientRect(); return [(e.clientX - b.left) * pad.width / b.width, (e.clientY - b.top) * pad.height / b.height]; };
+    pad.onpointerdown = (e) => { drawing = true; dirty = true; pad.setPointerCapture(e.pointerId); ctx.beginPath(); ctx.moveTo(...pos(e)); };
+    pad.onpointermove = (e) => { if (!drawing) return; ctx.lineTo(...pos(e)); ctx.stroke(); };
+    pad.onpointerup = () => { drawing = false; };
+    el.querySelector('#clr').onclick = () => { ctx.clearRect(0, 0, pad.width, pad.height); dirty = false; };
+    el.querySelector('#savepad').onclick = (e) => UI.busy(e.currentTarget, async () => {
+      if (!dirty) return UI.toast('Sila lukis tandatangan dahulu.', 'warning');
+      await upload({ name: 'tandatangan.png', mimeType: 'image/png', base64: pad.toDataURL('image/png').split(',')[1] });
+    });
+  }
+});
+</script>

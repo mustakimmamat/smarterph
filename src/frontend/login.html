@@ -1,0 +1,50 @@
+<template id="tpl-auth">
+  <div class="auth-wrap">
+    <section class="auth-hero">
+      <div class="row"><div class="brand-logo" style="width:44px;height:44px">eR</div><div><b style="color:#fff">SMART eRPH AI</b><div class="small" style="color:#94A3B8" data-school>SM Sains Setiu</div></div></div>
+      <div>
+        <h1>Rancangan Pengajaran Harian, kini lebih pantas dan pintar.</h1>
+        <p>Platform pengurusan RPH elektronik yang menjana RPH daripada jadual waktu, dibantu AI, dengan semakan dan pemantauan masa nyata.</p>
+        <ul>
+          <li><i data-lucide="calendar-check"></i> RPH dijana automatik daripada jadual waktu sebenar</li>
+          <li><i data-lucide="sparkles"></i> Pembantu AI Gemini dalam Bahasa Melayu</li>
+          <li><i data-lucide="clipboard-check"></i> Semakan & pengesahan digital oleh pentadbir</li>
+          <li><i data-lucide="bar-chart-3"></i> Laporan pematuhan mingguan & bulanan</li>
+        </ul>
+      </div>
+      <div class="small" style="color:#64748B">© SM Sains Setiu • Bahasa Melayu (Malaysia)</div>
+    </section>
+    <section class="auth-panel"><div class="auth-card" id="auth-card"></div></section>
+  </div>
+</template>
+
+<template id="tpl-login">
+  <h2>Log Masuk</h2>
+  <p class="muted" style="margin-bottom:22px">Gunakan akaun Google sekolah atau e-mel dan kata laluan anda.</p>
+  <button class="btn btn-block" id="btn-google" style="height:44px"><i data-lucide="chrome"></i> Log masuk dengan Google <span class="muted small" data-gmail></span></button>
+  <div class="divider">atau</div>
+  <form id="form-login" novalidate>
+    <div class="stack" style="gap:14px">
+      <div class="field"><label for="li-email">E-mel</label><input class="input" id="li-email" name="email" type="email" autocomplete="username" required placeholder="nama@moe-dl.edu.my"><span class="err">E-mel tidak sah.</span></div>
+      <div class="field"><label for="li-pass">Kata laluan</label><input class="input" id="li-pass" name="password" type="password" autocomplete="current-password" required><span class="err">Sila isi kata laluan.</span></div>
+      <div class="alert alert-danger hidden" id="login-error"></div>
+      <button class="btn btn-primary btn-block" style="height:44px" type="submit"><i data-lucide="log-in"></i> Log Masuk</button>
+    </div>
+  </form>
+  <p class="muted small" style="margin-top:18px">Lupa kata laluan? Hubungi pentadbir sistem sekolah.</p>
+</template>
+
+<template id="tpl-setup">
+  <h2>Persediaan Pertama</h2>
+  <p class="muted" style="margin-bottom:18px">Sistem belum dikonfigurasi. Cipta akaun Super Admin pertama. Pangkalan data akan diinisialisasi secara automatik.</p>
+  <form id="form-setup" novalidate>
+    <div class="stack" style="gap:14px">
+      <div class="field"><label>Nama penuh <span class="req">*</span></label><input class="input" name="name" required><span class="err">Wajib.</span></div>
+      <div class="field"><label>E-mel <span class="req">*</span></label><input class="input" name="email" type="email" required><span class="err">E-mel tidak sah.</span></div>
+      <div class="field"><label>Kata laluan <span class="req">*</span></label><input class="input" name="password" type="password" required minlength="8"><span class="hint">Min. 8 aksara, mengandungi huruf dan nombor.</span><span class="err">Wajib.</span></div>
+      <label class="check"><input type="checkbox" name="isTeacher"> Saya juga mengajar (cipta profil guru)</label>
+      <div class="alert alert-danger hidden" id="setup-error"></div>
+      <button class="btn btn-primary btn-block" style="height:44px" type="submit"><i data-lucide="rocket"></i> Mulakan Sistem</button>
+    </div>
+  </form>
+</template>

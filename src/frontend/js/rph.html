@@ -1,0 +1,395 @@
+<script>
+/* rph.js – My RPH list (week/month), RPH editor, RPH calendar */
+
+const RPH_SECTIONS = [
+  { title: 'Standard & Objektif', icon: 'target', fields: [['contentStandard', 'Standard Kandungan', 2], ['learningStandard', 'Standard Pembelajaran', 2], ['objectives', 'Objektif Pembelajaran', 3], ['successCriteria', 'Kriteria Kejayaan', 3]] },
+  { title: 'Aktiviti PdP', icon: 'list-ordered', fields: [['setInduction', 'Set Induksi', 2], ['activities', 'Aktiviti Pengajaran & Pembelajaran', 7], ['closure', 'Penutup', 2]] },
+  { title: 'Elemen, Bahan & Pentaksiran', icon: 'layers', fields: [['materials', 'Bahan Bantu Mengajar (BBM)', 2, 1], ['strategies', 'Strategi PdP', 2, 1], ['pak21', 'Elemen PAK21', 2, 1], ['kbat', 'Elemen KBAT', 2, 1], ['emk', 'Elemen Merentas Kurikulum (EMK)', 2, 1], ['assessment', 'Kaedah Pentaksiran', 2, 1], ['differentiation', 'Pembelajaran Terbeza (Pemulihan / Pengayaan)', 3]] }
+];
+const RPH_LABELS = Object.fromEntries(RPH_SECTIONS.flatMap((s) => s.fields.map((f) => [f[0], f[1]])).concat([['topic', 'Tajuk'], ['reflection', 'Refleksi'], ['followUp', 'Tindakan Susulan']]));
+
+/* ---------------- list ---------------- */
+const rphListState = { view: 'week', date: D.today(), status: '', subjectId: '', classId: '', q: '' };
+
+App.register('rph', {
+  title: (segs) => segs[1] === 'new' ? 'RPH Baharu' : segs[1] ? 'Editor RPH' : 'RPH Saya', perm: 'rph.own',
+  async render(el, { params, query }) {
+    if (params[0]) return RphEditor.render(el, params[0], query);
+    if (query.status) rphListState.status = query.status;
+    if (query.date) { rphListState.date = query.date; }
+    const ms = await App.master();
+    const st = rphListState;
+    el.innerHTML = html`<div class="page-head"><div><h1>RPH Saya</h1><p>RPH dijana daripada jadual waktu anda. Lengkapkan, simpan dan hantar untuk semakan.</p></div>
+      <div class="page-actions"><button class="btn" id="btn-gen">${UI.icon('wand-2')} Jana RPH dari Jadual</button><button class="btn" id="btn-print">${UI.icon('printer')} Cetak</button><button class="btn btn-primary" id="btn-new">${UI.icon('plus')} RPH Baharu</button></div></div>
+      <div class="card">
+        <div class="filters">
+          <div class="field" style="flex:0 0 auto"><label>Paparan</label><div class="row" style="gap:4px"><button class="btn btn-sm ${st.view === 'week' ? 'btn-primary' : ''}" data-view="week">Mingguan</button><button class="btn btn-sm ${st.view === 'month' ? 'btn-primary' : ''}" data-view="month">Bulanan</button></div></div>
+          <div class="field" style="flex:0 0 auto"><label>Tempoh</label><div class="row" style="gap:4px"><button class="btn btn-sm" data-nav="-1" aria-label="Sebelum">${UI.icon('chevron-left')}</button><input type="date" class="input" id="f-date" value="${st.date}" style="width:150px"><button class="btn btn-sm" data-nav="1" aria-label="Seterusnya">${UI.icon('chevron-right')}</button></div></div>
+          <div class="field"><label>Status</label><select class="select" id="f-status">${UI.options([{ v: '', l: 'Semua' }, { v: 'MISSING', l: 'Lewat / tidak dihantar' }, { v: 'NONE', l: 'Belum dijana' }, { v: 'PENDING', l: 'Belum diisi' }, { v: 'DRAFT', l: 'Draf' }, { v: 'SUBMITTED', l: 'Dihantar' }, { v: 'UNDER_REVIEW', l: 'Dalam semakan' }, { v: 'APPROVED', l: 'Diluluskan' }, { v: 'REVISION_REQUIRED', l: 'Perlu pembetulan' }], 'v', 'l', st.status)}</select></div>
+          <div class="field"><label>Subjek</label><select class="select" id="f-sub">${UI.options(ms.subjects, 'subjectId', 'name', st.subjectId, 'Semua')}</select></div>
+          <div class="field"><label>Kelas</label><select class="select" id="f-cls">${UI.options(ms.classes, 'classId', 'name', st.classId, 'Semua')}</select></div>
+          <div class="field grow search"><label>Carian</label>${UI.icon('search')}<input class="input" id="f-q" value="${st.q}" placeholder="Tajuk, subjek, kelas"></div>
+        </div>
+        <div id="sum" class="card-body" style="border-bottom:1px solid var(--border);padding:12px 18px"></div>
+        <div id="tbl"></div>
+      </div>`;
+    const tbl = UI.table(el.querySelector('#tbl'), {
+      rows: [], pageSize: 25, rowClass: (r) => r.missing ? 'row-missing' : '',
+      columns: [
+        { key: 'sel', label: '', sortable: false, width: '34px', render: (r) => r.rphId ? html`<input type="checkbox" class="sel" value="${r.rphId}" aria-label="Pilih">` : '' },
+        { key: 'date', label: 'Tarikh', render: (r) => html`<b>${D.show(r.date)}</b><div class="small muted">${r.day}</div>` },
+        { key: 'startTime', label: 'Masa', render: (r) => `${r.startTime}–${r.endTime}` },
+        { key: 'subjectName', label: 'Subjek / Kelas', render: (r) => html`<b>${r.subjectName}</b><div class="small muted">${r.className}</div>` },
+        { key: 'topic', label: 'Tajuk', render: (r) => r.topic || html`<span class="muted">—</span>` },
+        { key: 'status', label: 'Status', render: (r) => html`${UI.status(r.status, r.missing)}${r.hasReflection ? html` <span class="badge b-teal plain" title="Refleksi diisi">R</span>` : ''}` },
+        { key: 'act', label: '', sortable: false, render: (r) => html`<button class="btn btn-sm" data-open>${r.status === 'NONE' ? 'Cipta' : ['PENDING', 'DRAFT', 'REVISION_REQUIRED'].includes(r.status) ? 'Isi' : 'Lihat'}</button>` }],
+      onRow: (r) => openSlot(r)
+    });
+    tbl.onDraw = (rows, tw) => tw.querySelectorAll('[data-open]').forEach((b, i) => b.onclick = () => openSlot(rows[i]));
+    async function load() {
+      UI.loading(tbl.el.querySelector('[data-tw]'));
+      try {
+        const d = await App.api('rph.list', { view: st.view, date: st.date, status: st.status, subjectId: st.subjectId, classId: st.classId, q: st.q });
+        const s = d.summary;
+        el.querySelector('#sum').innerHTML = html`<div class="row" style="gap:18px"><span class="muted">${D.show(d.from)} – ${D.show(d.to)}</span><span>Dijangka <b>${s.expected}</b></span><span>Dihantar <b>${s.submitted}</b></span><span>Diluluskan <b>${s.approved}</b></span><span>Perlu pembetulan <b>${s.revision}</b></span><span style="color:var(--danger)">Lewat <b>${s.missing}</b></span><span class="spacer"></span><span>Pematuhan <b>${UI.pct(s.compliance)}</b></span></div>`;
+        tbl.update(d.rows);
+      } catch (e) { UI.error(tbl.el.querySelector('[data-tw]'), e, load); }
+    }
+    el.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => { st.view = b.dataset.view; App.route(); });
+    el.querySelectorAll('[data-nav]').forEach((b) => b.onclick = () => {
+      const n = +b.dataset.nav;
+      if (st.view === 'week') st.date = D.add(st.date, 7 * n);
+      else { const [y, m] = st.date.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); st.date = D.fmt(d); }
+      el.querySelector('#f-date').value = st.date; load();
+    });
+    el.querySelector('#f-date').onchange = (e) => { st.date = e.target.value || D.today(); load(); };
+    el.querySelector('#f-status').onchange = (e) => { st.status = e.target.value; load(); };
+    el.querySelector('#f-sub').onchange = (e) => { st.subjectId = e.target.value; load(); };
+    el.querySelector('#f-cls').onchange = (e) => { st.classId = e.target.value; load(); };
+    el.querySelector('#f-q').oninput = UI.debounce((e) => { st.q = e.target.value; load(); });
+    el.querySelector('#btn-new').onclick = () => App.go('rph/new');
+    el.querySelector('#btn-gen').onclick = () => generateDialog(load);
+    el.querySelector('#btn-print').onclick = async (e) => {
+      const ids = [...el.querySelectorAll('.sel:checked')].map((c) => c.value);
+      if (!ids.length) return UI.toast('Pilih RPH (tanda kotak) untuk dicetak.', 'warning');
+      await UI.busy(e.currentTarget, async () => { try { UI.printHtml((await App.api('rph.printHtml', { rphIds: ids })).html); } catch (err) { UI.toast(err.message, 'error'); } });
+    };
+    load();
+  }
+});
+
+function generateDialog(after) {
+  const wk = D.week(D.today(), App.state.settings.weekStartDay || 0);
+  const m = UI.modal({ title: 'Jana RPH daripada Jadual Waktu', body: html`<p class="muted" style="margin-bottom:14px">Sistem akan mencipta rekod RPH (status "Belum diisi") bagi setiap sesi PdP sebenar dalam julat tarikh. Cuti, minggu peperiksaan dan hari tiada PdP dikecualikan. RPH sedia ada tidak akan diduplikasi.</p>
+    <div class="form-grid"><div class="field"><label>Dari</label><input type="date" class="input" name="from" value="${wk.from}" required></div><div class="field"><label>Hingga</label><input type="date" class="input" name="to" value="${wk.to}" required></div></div>
+    <div class="row" style="margin-top:10px;gap:6px"><button class="btn btn-sm" data-r="this">Minggu ini</button><button class="btn btn-sm" data-r="next">Minggu depan</button><button class="btn btn-sm" data-r="month">Bulan ini</button></div>`,
+    footer: html`<button class="btn" data-close>Batal</button><button class="btn btn-primary" data-ok>${UI.icon('wand-2')} Jana</button>` });
+  const f = m.el.querySelector('.modal-body');
+  f.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => {
+    const r = b.dataset.r === 'this' ? wk : b.dataset.r === 'next' ? { from: D.add(wk.from, 7), to: D.add(wk.to, 7) } : D.month(D.today());
+    f.querySelector('[name=from]').value = r.from; f.querySelector('[name=to]').value = r.to;
+  });
+  m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+    if (!UI.validate(f)) return;
+    try {
+      const r = await App.api('rph.generate', UI.formData(f));
+      m.close();
+      UI.toast(r.created ? `${r.created} RPH dijana (${r.existing} sedia ada, ${r.teachingDays} hari persekolahan).` : `Tiada RPH baharu – ${r.existing} sudah wujud.`, 'success', 5000);
+      after && after();
+    } catch (err) { UI.toast(err.message, 'error'); }
+  });
+}
+
+/* ---------------- editor ---------------- */
+const RphEditor = {
+  async render(el, id, query) {
+    UI.loadingPage(el);
+    const ms = await App.master();
+    const isNew = id === 'new';
+    let r;
+    if (isNew) {
+      const cls = ms.classes.find((c) => c.classId === query.classId);
+      r = { rphId: null, status: 'DRAFT', date: query.date || D.today(), startTime: query.startTime || '', endTime: query.endTime || '', subjectId: query.subjectId || '', classId: query.classId || '',
+        studentsTotal: cls ? cls.studentCount : '', reviews: [], materialsFiles: [], permissions: { isOwner: true, canEdit: true, canSubmit: false, canDelete: false, canEditReflection: false }, missingRequired: [] };
+    } else {
+      r = await App.api('rph.get', { rphId: id });
+      if (!r.permissions.isOwner) { App.go('review/' + id); return; }
+    }
+    const required = App.state.settings.requiredFields || [];
+    const P = r.permissions;
+    const ro = !P.canEdit;
+    const req = (k) => required.includes(k) ? raw(' <span class="req">*</span>') : '';
+    const fieldHtml = ([k, label, rows, half]) => html`<div class="field ${half ? '' : 'full'}"><label for="f-${k}">${label}${req(k)}</label><textarea class="textarea" id="f-${k}" name="${k}" rows="${rows}" ${ro ? raw('readonly') : ''}>${r[k] || ''}</textarea></div>`;
+    const lastReview = (r.reviews || []).find((v) => ['REVISION_REQUIRED', 'APPROVED', 'COMMENT'].includes(v.action));
+    el.innerHTML = html`
+      <div class="page-head"><div><div class="row" style="gap:10px"><a href="#/rph" class="btn btn-sm btn-ghost">${UI.icon('arrow-left')}</a><h1>${isNew ? 'RPH Baharu' : (r.subjectName + ' • ' + r.className)}</h1>${isNew ? '' : UI.status(r.status)}</div>
+        <p>${isNew ? 'Isi maklumat PdP. RPH disimpan sebagai draf sehingga anda menghantarnya.' : D.long(r.date) + ' • ' + r.startTime + '–' + r.endTime + ' • Versi ' + (r.versionNo || 1)}</p></div>
+        <div class="page-actions"><span class="save-state" id="save-state"></span>
+          ${!isNew ? html`<button class="btn" id="btn-more">${UI.icon('more-horizontal')} Lagi</button>` : ''}
+          ${P.canEdit ? html`<button class="btn" id="btn-save">${UI.icon('save')} Simpan Draf</button>` : ''}
+          ${P.canEdit ? html`<button class="btn btn-primary" id="btn-submit">${UI.icon('send')} ${r.status === 'REVISION_REQUIRED' ? 'Hantar Semula' : 'Hantar untuk Semakan'}</button>` : ''}
+        </div></div>
+      ${r.status === 'REVISION_REQUIRED' && lastReview ? html`<div class="alert alert-danger" style="margin-bottom:16px">${UI.icon('rotate-ccw')}<div><b>Perlu pembetulan</b> – ${lastReview.reviewerName}: ${lastReview.comments}</div></div>` : ''}
+      ${ro && !isNew ? html`<div class="alert alert-info" style="margin-bottom:16px">${UI.icon('lock')}<div>RPH ini berstatus <b>${(STATUS[r.status] || [r.status])[0]}</b> dan tidak boleh disunting. Refleksi masih boleh dikemas kini.</div></div>` : ''}
+      <div class="editor-layout">
+        <form class="card" id="rph-form" novalidate><div class="card-body">
+          <div class="section-title">${UI.icon('info')} Maklumat PdP</div>
+          <div class="form-grid cols-3">
+            <div class="field"><label>Tarikh <span class="req">*</span></label><input type="date" class="input" name="date" value="${r.date}" required ${ro ? raw('disabled') : ''}><span class="hint" id="day-hint">${r.date ? D.DAYS[D.dow(r.date)] : ''}</span></div>
+            <div class="field"><label>Masa mula <span class="req">*</span></label><input type="time" class="input" name="startTime" value="${r.startTime}" required ${ro ? raw('disabled') : ''}></div>
+            <div class="field"><label>Masa tamat <span class="req">*</span></label><input type="time" class="input" name="endTime" value="${r.endTime}" required ${ro ? raw('disabled') : ''}></div>
+            <div class="field"><label>Subjek <span class="req">*</span></label><select class="select" name="subjectId" required ${ro ? raw('disabled') : ''}>${UI.options(ms.subjects.filter((s) => s.status !== 'INACTIVE' || s.subjectId === r.subjectId), 'subjectId', 'name', r.subjectId, '— Pilih —')}</select><span class="err">Wajib.</span></div>
+            <div class="field"><label>Kelas <span class="req">*</span></label><select class="select" name="classId" required ${ro ? raw('disabled') : ''}>${UI.options(ms.classes.filter((c) => c.status !== 'INACTIVE' || c.classId === r.classId), 'classId', 'name', r.classId, '— Pilih —')}</select><span class="err">Wajib.</span></div>
+            <div class="field"><label>Tajuk${req('topic')}</label><input class="input" name="topic" value="${r.topic || ''}" maxlength="300" ${ro ? raw('readonly') : ''}></div>
+          </div>
+          ${RPH_SECTIONS.map((s) => html`<div class="section-title">${UI.icon(s.icon)} ${s.title}</div><div class="form-grid">${s.fields.map(fieldHtml)}</div>`)}
+          <div class="section-title">${UI.icon('message-square-quote')} Refleksi PdP</div>
+          <div class="form-grid cols-3">
+            <div class="field"><label>Bilangan murid</label><input type="number" min="0" max="500" class="input" name="studentsTotal" value="${r.studentsTotal ?? ''}" ${!P.isOwner ? raw('readonly') : ''}></div>
+            <div class="field"><label>Murid menguasai objektif</label><input type="number" min="0" max="500" class="input" name="studentsAchieved" value="${r.studentsAchieved ?? ''}"></div>
+            <div class="field"><label>Murid belum menguasai</label><input type="number" min="0" max="500" class="input" name="studentsNotAchieved" value="${r.studentsNotAchieved ?? ''}" placeholder="auto"></div>
+            <div class="field full"><label>Catatan pemerhatian guru (untuk AI – tidak dicetak)</label><input class="input" id="refl-notes" placeholder="cth. murid aktif semasa eksperimen; 3 murid lemah dalam pengiraan"></div>
+            <div class="field full"><label for="f-reflection">Refleksi${req('reflection')}</label><textarea class="textarea" id="f-reflection" name="reflection" rows="4">${r.reflection || ''}</textarea><div id="refl-warn"></div></div>
+            <div class="field full"><label for="f-followUp">Tindakan susulan</label><textarea class="textarea" id="f-followUp" name="followUp" rows="2">${r.followUp || ''}</textarea></div>
+          </div>
+          <div class="row" style="margin-top:12px">${App.can('rph.ai') ? html`<button type="button" class="btn btn-teal" id="btn-ai-refl">${UI.icon('sparkles')} Jana Refleksi dengan AI</button>` : ''}${!isNew ? html`<button type="button" class="btn" id="btn-save-refl">${UI.icon('save')} Simpan Refleksi</button>` : ''}</div>
+        </div></form>
+        <aside class="editor-side">
+          <div class="card"><div class="card-head"><h3>Kelengkapan</h3><span id="comp-pct" class="badge b-blue plain"></span></div><div class="card-body" id="completeness"></div></div>
+          ${App.can('rph.ai') ? html`<div class="card"><div class="card-head"><h3>${UI.icon('sparkles')} Pembantu AI</h3></div><div class="card-body stack" style="gap:10px">
+            <p class="small muted">Cadangan AI mesti disemak oleh guru sebelum dihantar.</p>
+            ${P.canEdit ? html`<button class="btn btn-teal btn-block" id="btn-ai-gen">${UI.icon('wand-2')} Jana Kandungan RPH</button>` : ''}
+            <button class="btn btn-block" id="btn-ai-quality">${UI.icon('shield-check')} Semak Kualiti RPH</button></div></div>` : ''}
+          ${(r.reviews || []).length ? html`<div class="card"><div class="card-head"><h3>Sejarah Semakan</h3></div><div class="card-body">${reviewTimeline(r.reviews)}</div></div>` : ''}
+          ${r.materialsFiles && r.materialsFiles.length ? html`<div class="card"><div class="card-head"><h3>Bahan PdP</h3></div><ul class="list">${r.materialsFiles.map((m) => html`<li><div class="l-main"><b>${m.title}</b><span>${m.fileName || m.link}</span></div></li>`)}</ul></div>` : ''}
+        </aside>
+      </div>`;
+    const form = el.querySelector('#rph-form');
+    const saveState = el.querySelector('#save-state');
+    let rphId = r.rphId, dirty = false, saving = false, lastSaved = null;
+    const contentKeys = ['date', 'startTime', 'endTime', 'subjectId', 'classId', 'topic'].concat(RPH_SECTIONS.flatMap((s) => s.fields.map((f) => f[0])));
+    const collect = () => { const d = UI.formData(form); const o = {}; contentKeys.forEach((k) => o[k] = d[k]); ['studentsTotal', 'studentsAchieved', 'studentsNotAchieved'].forEach((k) => o[k] = d[k]); return o; };
+    const setState = (t, cls) => { saveState.innerHTML = html`${UI.icon(cls === 'saving' ? 'loader' : cls === 'error' ? 'alert-circle' : 'check')}<span>${t}</span>`.s; App.icons(saveState); };
+
+    const updateCompleteness = () => {
+      const d = UI.formData(form);
+      const list = required.map((k) => ({ k, ok: !!String(d[k] || '').trim() }));
+      const done = list.filter((x) => x.ok).length;
+      el.querySelector('#comp-pct').textContent = list.length ? Math.round(done / list.length * 100) + '%' : '';
+      el.querySelector('#completeness').innerHTML = html`<div class="progress" style="margin-bottom:12px"><span style="width:${list.length ? done / list.length * 100 : 0}%"></span></div>
+        <ul class="list" style="margin:0 -18px">${list.map((x) => html`<li style="padding:6px 18px"><span style="color:${x.ok ? 'var(--success)' : 'var(--text-3)'}">${UI.icon(x.ok ? 'check-circle-2' : 'circle')}</span><span class="small">${RPH_LABELS[x.k] || x.k}</span></li>`)}</ul>`.s;
+      App.icons(el.querySelector('#completeness'));
+      return list.filter((x) => !x.ok).map((x) => RPH_LABELS[x.k] || x.k);
+    };
+
+    async function save(auto) {
+      if (!P.canEdit || saving) return null;
+      const data = collect();
+      if (!data.date || !data.startTime || !data.endTime || !data.subjectId || !data.classId) { if (!auto) UI.validate(form); return null; }
+      saving = true; setState(auto ? 'Auto-menyimpan…' : 'Menyimpan…', 'saving');
+      try {
+        const res = await App.api('rph.save', { rphId, data, autosave: !!auto });
+        dirty = false; lastSaved = new Date();
+        if (!rphId) { rphId = res.rphId; history.replaceState(null, '', '#/rph/' + rphId); }
+        setState('Disimpan ' + D.nowHm()); return res;
+      } catch (e) {
+        setState('Gagal disimpan', 'error');
+        if (!auto || e.code !== 'NETWORK') UI.toast(e.message, 'error');
+        throw e;
+      } finally { saving = false; }
+    }
+
+    form.addEventListener('input', (e) => {
+      if (['reflection', 'followUp', 'studentsAchieved', 'studentsNotAchieved'].includes(e.target.name) && ro) return;
+      if (e.target.id === 'refl-notes') return;
+      dirty = true; setState('Belum disimpan'); updateCompleteness();
+      if (e.target.name === 'date') el.querySelector('#day-hint').textContent = e.target.value ? D.DAYS[D.dow(e.target.value)] : '';
+    });
+    form.addEventListener('change', (e) => {
+      if (e.target.name === 'classId' && !form.studentsTotal.value) { const c = ms.classes.find((x) => x.classId === e.target.value); if (c && c.studentCount) form.studentsTotal.value = c.studentCount; }
+    });
+    form.onsubmit = (e) => e.preventDefault();
+    updateCompleteness();
+    if (!isNew) setState(r.updatedAt ? 'Disimpan ' + D.showDT(r.updatedAt) : '');
+
+    // autosave
+    const secs = Math.max(10, Number(App.state.settings.autoSaveSeconds) || 30);
+    const timer = setInterval(() => { if (dirty && document.body.contains(form)) save(true).catch(() => {}); }, secs * 1000);
+    window.onbeforeunload = (e) => { if (dirty && P.canEdit) { e.preventDefault(); e.returnValue = ''; return ''; } };
+    App.beforeLeave = () => { clearInterval(timer); window.onbeforeunload = null; if (dirty && P.canEdit) save(true).catch(() => {}); };
+
+    const btnSave = el.querySelector('#btn-save');
+    if (btnSave) btnSave.onclick = (e) => UI.busy(e.currentTarget, async () => { try { const res = await save(false); if (res) UI.toast('Draf disimpan.', 'success'); } catch (err) { /* shown */ } });
+    const btnSubmit = el.querySelector('#btn-submit');
+    if (btnSubmit) btnSubmit.onclick = (e) => {
+      const missing = updateCompleteness();
+      if (!UI.validate(form)) return;
+      if (missing.length) { UI.toast('Lengkapkan dahulu: ' + missing.join(', '), 'warning', 6000); return; }
+      UI.confirm({ title: 'Hantar RPH', message: 'RPH akan dihantar kepada penyemak dan tidak boleh disunting sehingga disemak. Teruskan?', confirmText: 'Hantar' }).then((ok) => ok && UI.busy(btnSubmit, async () => {
+        try {
+          await save(false);
+          await App.api('rph.submit', { rphId });
+          dirty = false; UI.toast('RPH berjaya dihantar untuk semakan.', 'success'); App.route();
+        } catch (err) { if (err.details && err.details.missing) UI.toast(err.message, 'warning', 7000); else if (err.code !== 'NETWORK' || true) UI.toast(err.message, 'error'); }
+      }));
+    };
+    if (query && query.tab === 'reflection') { const rn = el.querySelector('#refl-notes'); if (rn) setTimeout(() => rn.closest('.card').scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); }
+    const more = el.querySelector('#btn-more');
+    if (more) more.onclick = () => RphEditor.moreMenu(r, rphId, () => dirty);
+    const genBtn = el.querySelector('#btn-ai-gen');
+    if (genBtn) genBtn.onclick = () => AIUI.generateDialog({
+      subject: App.lookup(ms.subjects, 'subjectId', form.subjectId.value), className: App.lookup(ms.classes, 'classId', form.classId.value), topic: form.topic.value,
+      duration: form.startTime.value && form.endTime.value ? (toMin(form.endTime.value) - toMin(form.startTime.value)) : 60,
+      contentStandard: form.contentStandard.value, learningStandard: form.learningStandard.value
+    }, (fields, overwrite) => {
+      Object.entries(fields).forEach(([k, v]) => { const t = form.elements[k]; if (t && v && (overwrite || !t.value.trim())) t.value = v; });
+      if (fields.topic && !form.topic.value) form.topic.value = fields.topic;
+      form.dataset.ai = '1'; dirty = true; updateCompleteness(); setState('Belum disimpan');
+      save(false).then(() => App.api('rph.save', { rphId, data: { aiAssisted: true }, autosave: true })).catch(() => {});
+      UI.toast('Cadangan AI dimasukkan. Sila semak dan sunting sebelum menghantar.', 'success', 5000);
+    });
+    const qBtn = el.querySelector('#btn-ai-quality');
+    if (qBtn) qBtn.onclick = () => AIUI.qualityDialog({ data: Object.assign(collect(), UI.formData(form)) });
+    const reflBtn = el.querySelector('#btn-ai-refl');
+    if (reflBtn) reflBtn.onclick = (e) => UI.busy(e.currentTarget, async () => {
+      const d = UI.formData(form);
+      if (d.studentsTotal === '' || d.studentsAchieved === '') return UI.toast('Isi bilangan murid dan murid yang menguasai objektif dahulu.', 'warning');
+      try {
+        const res = await App.api('ai.reflection', { rphId, topic: d.topic, studentsTotal: d.studentsTotal, studentsAchieved: d.studentsAchieved, notes: el.querySelector('#refl-notes').value });
+        form.reflection.value = res.reflection; if (!form.followUp.value) form.followUp.value = res.followUp; form.studentsNotAchieved.value = res.studentsNotAchieved;
+        form.dataset.generatedReflection = res.reflection;
+        el.querySelector('#refl-warn').innerHTML = html`<div class="ai-suggest small" style="margin-top:8px">${UI.icon('info')} Draf refleksi AI berdasarkan input anda. Semak dan sunting sebelum disimpan.${res.warnings.map((w) => html`<div style="color:var(--warning);margin-top:6px">${UI.icon('alert-triangle')} ${w}</div>`)}</div>`.s;
+        form.dataset.reflWarnings = res.warnings.join(' ');
+        App.icons(form);
+      } catch (err) { UI.toast(err.message, 'error'); }
+    });
+    const reflSave = el.querySelector('#btn-save-refl');
+    if (reflSave) reflSave.onclick = (e) => UI.busy(e.currentTarget, async () => {
+      const d = UI.formData(form);
+      try {
+        if (dirty && P.canEdit) await save(false);
+        await App.api('rph.saveReflection', { rphId, reflection: d.reflection, followUp: d.followUp, studentsTotal: d.studentsTotal, studentsAchieved: d.studentsAchieved, studentsNotAchieved: d.studentsNotAchieved,
+          inputNotes: el.querySelector('#refl-notes').value, generatedText: form.dataset.generatedReflection || '', aiAssisted: !!form.dataset.generatedReflection, warnings: form.dataset.reflWarnings || '' });
+        UI.toast('Refleksi disimpan.', 'success');
+      } catch (err) { UI.toast(err.message, 'error'); }
+    });
+  },
+
+  moreMenu(r, rphId, isDirty) {
+    const P = r.permissions;
+    const m = UI.modal({ title: 'Tindakan RPH', size: 'sm', body: html`<div class="stack" style="gap:8px">
+      <button class="btn btn-block" data-a="print">${UI.icon('printer')} Cetak RPH</button>
+      <button class="btn btn-block" data-a="pdf">${UI.icon('file-down')} Muat Turun PDF</button>
+      <button class="btn btn-block" data-a="copy">${UI.icon('copy')} Salin ke Slot / Kelas Lain</button>
+      <button class="btn btn-block" data-a="versions">${UI.icon('history')} Sejarah Versi</button>
+      ${P.canDelete ? html`<button class="btn btn-block btn-danger" data-a="delete">${UI.icon('trash-2')} Padam Draf</button>` : ''}</div>` });
+    m.el.querySelectorAll('[data-a]').forEach((b) => b.onclick = () => UI.busy(b, async () => {
+      const a = b.dataset.a;
+      try {
+        if (a === 'print') { UI.printHtml((await App.api('rph.printHtml', { rphId })).html); }
+        if (a === 'pdf') { const f = await App.api('rph.pdf', { rphId }); UI.download(f.base64, f.filename, f.mimeType); }
+        if (a === 'copy') { m.close(); RphEditor.copyDialog(r); }
+        if (a === 'versions') { m.close(); RphEditor.versionsDialog(rphId, r.permissions.canEdit); }
+        if (a === 'delete') {
+          if (!(await UI.confirm({ title: 'Padam RPH', message: 'Draf ini akan dipadam secara kekal. Teruskan?', confirmText: 'Padam', danger: true }))) return;
+          await App.api('rph.delete', { rphId }); m.close(); App.beforeLeave = null; UI.toast('RPH dipadam.', 'success'); App.go('rph');
+        }
+      } catch (err) { UI.toast(err.message, 'error'); }
+    }));
+  },
+
+  async copyDialog(src) {
+    const ms = await App.master();
+    const from = D.today(), to = D.add(D.today(), 28);
+    const list = await App.api('rph.list', { from, to });
+    const targets = list.rows.filter((x) => x.rphId && x.rphId !== src.rphId && ['PENDING', 'DRAFT', 'REVISION_REQUIRED'].includes(x.status));
+    const m = UI.modal({ title: 'Salin Kandungan RPH', size: 'lg', body: html`
+      <p class="muted" style="margin-bottom:12px">Salin kandungan (kecuali refleksi) ke slot RPH lain – contohnya kelas lain yang mengajar topik sama.</p>
+      <div class="tabs"><button class="active" data-t="slots">Slot sedia ada (${targets.length})</button><button data-t="new">Slot baharu</button></div>
+      <div data-p="slots">${targets.length ? html`<label class="check" style="margin-bottom:8px"><input type="checkbox" id="ow"> Tulis ganti slot yang sudah ada kandungan</label><div class="table-wrap" style="max-height:340px;overflow:auto"><table class="tbl"><tbody>${targets.map((t) => html`<tr><td style="width:34px"><input type="checkbox" class="tg" value="${t.rphId}"></td><td>${D.show(t.date)} ${t.startTime}</td><td><b>${t.subjectName}</b> • ${t.className}</td><td>${t.topic || '—'}</td><td>${UI.status(t.status)}</td></tr>`)}</tbody></table></div>` : UI.empty('Tiada slot boleh disalin dalam 4 minggu akan datang', 'Jana RPH dari jadual atau gunakan tab "Slot baharu".')}</div>
+      <div data-p="new" class="hidden"><div class="form-grid"><div class="field"><label>Tarikh</label><input type="date" class="input" name="date" value="${D.today()}"></div><div class="field"><label>Kelas</label><select class="select" name="classId">${UI.options(ms.classes, 'classId', 'name', src.classId)}</select></div>
+        <div class="field"><label>Masa mula</label><input type="time" class="input" name="startTime" value="${src.startTime}"></div><div class="field"><label>Masa tamat</label><input type="time" class="input" name="endTime" value="${src.endTime}"></div></div></div>`,
+      footer: html`<button class="btn" data-close>Batal</button><button class="btn btn-primary" data-ok>${UI.icon('copy')} Salin</button>` });
+    let tab = 'slots';
+    m.el.querySelectorAll('[data-t]').forEach((b) => b.onclick = () => { tab = b.dataset.t; m.el.querySelectorAll('[data-t]').forEach((x) => x.classList.toggle('active', x === b)); m.el.querySelectorAll('[data-p]').forEach((p) => p.classList.toggle('hidden', p.dataset.p !== tab)); });
+    m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+      const p = { sourceId: src.rphId };
+      if (tab === 'slots') { p.targetRphIds = [...m.el.querySelectorAll('.tg:checked')].map((c) => c.value); p.overwrite = !!(m.el.querySelector('#ow') || {}).checked; if (!p.targetRphIds.length) return UI.toast('Pilih sekurang-kurangnya satu slot.', 'warning'); }
+      else { const d = UI.formData(m.el.querySelector('[data-p=new]')); p.newTargets = [d]; }
+      try {
+        const res = await App.api('rph.duplicate', p);
+        m.close();
+        UI.toast(`Disalin: ${res.updated.length + res.created.length}. ${res.skipped.length ? 'Dilangkau: ' + res.skipped.map((s) => s.reason).join('; ') : ''}`, res.skipped.length ? 'warning' : 'success', 6000);
+      } catch (err) { UI.toast(err.message, 'error'); }
+    });
+  },
+
+  async versionsDialog(rphId, canRestore) {
+    const m = UI.modal({ title: 'Sejarah Versi', size: 'lg', body: html`<div id="vb"></div>` });
+    const box = m.el.querySelector('#vb'); UI.loading(box);
+    try {
+      const vs = await App.api('rph.versions', { rphId });
+      UI.table(box, { rows: vs, pageSize: 10, columns: [{ key: 'versionNo', label: 'Versi', num: true }, { key: 'changeNote', label: 'Catatan' }, { key: 'createdByName', label: 'Oleh' }, { key: 'createdAt', label: 'Masa', render: (v) => D.showDT(v.createdAt) },
+        { key: 'a', label: '', sortable: false, render: (v) => html`<button class="btn btn-sm" data-view="${v.versionId}">Lihat</button>${canRestore ? html` <button class="btn btn-sm" data-restore="${v.versionId}">Pulihkan</button>` : ''}` }] });
+      box.addEventListener('click', async (e) => {
+        const vb = e.target.closest('[data-view]'), rb = e.target.closest('[data-restore]');
+        if (vb) { const v = vs.find((x) => x.versionId === vb.dataset.view); UI.modal({ title: 'Versi ' + v.versionNo, size: 'lg', body: html`<dl class="kv">${Object.entries(v.snapshot || {}).filter(([, val]) => val !== '' && val !== null).map(([k, val]) => html`<dt>${RPH_LABELS[k] || k}</dt><dd style="white-space:pre-wrap">${val}</dd>`)}</dl>` }); }
+        if (rb && await UI.confirm({ title: 'Pulihkan versi', message: 'Kandungan semasa akan digantikan dengan versi ini (versi baharu akan dicipta).', confirmText: 'Pulihkan' })) {
+          try { await App.api('rph.restoreVersion', { versionId: rb.dataset.restore }); m.close(); UI.toast('Versi dipulihkan.', 'success'); App.beforeLeave = null; App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+        }
+      });
+    } catch (e) { UI.error(box, e); }
+  }
+};
+const toMin = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+
+function reviewTimeline(reviews) {
+  const L = { SUBMITTED: 'Dihantar', RESUBMITTED: 'Dihantar semula', UNDER_REVIEW: 'Mula disemak', APPROVED: 'Diluluskan', REVISION_REQUIRED: 'Dipulangkan untuk pembetulan', COMMENT: 'Ulasan' };
+  return html`<ul class="timeline">${reviews.map((v) => html`<li class="${v.action === 'APPROVED' ? 'approved' : v.action === 'REVISION_REQUIRED' ? 'revision' : ''}"><b>${L[v.action] || v.action}</b><div class="small muted">${v.reviewerName} • ${D.showDT(v.createdAt)}</div>${v.comments ? html`<div class="small" style="margin-top:4px;white-space:pre-wrap">${v.comments}</div>` : ''}</li>`)}</ul>`;
+}
+
+/* ---------------- RPH calendar (month grid) ---------------- */
+App.register('rph-calendar', {
+  title: 'Kalendar RPH', perm: 'rph.own',
+  async render(el, { query }) {
+    const month = query.m || D.today().slice(0, 7);
+    const range = D.month(month + '-01');
+    el.innerHTML = html`<div class="page-head"><div><h1>Kalendar RPH</h1><p>Status RPH harian berbanding takwim sekolah.</p></div><div class="page-actions">
+      <button class="btn" data-m="-1">${UI.icon('chevron-left')}</button><b class="btn btn-ghost">${D.MONTHS[+month.slice(5) - 1]} ${month.slice(0, 4)}</b><button class="btn" data-m="1">${UI.icon('chevron-right')}</button></div></div>
+      <div class="card"><div class="card-body flush table-wrap" id="cal"></div><div class="card-body"><div class="legend"><span><i style="background:var(--success)"></i>Semua dihantar</span><span><i style="background:var(--warning)"></i>Sebahagian</span><span><i style="background:var(--danger)"></i>Lewat</span><span><i style="background:#FDF0F0;border:1px solid #F5C2C2"></i>Cuti / tiada PdP</span></div></div></div>`;
+    el.querySelectorAll('[data-m]').forEach((b) => b.onclick = () => { const [y, mo] = month.split('-').map(Number); const d = new Date(Date.UTC(y, mo - 1 + +b.dataset.m, 1)); App.go('rph-calendar?m=' + D.fmt(d).slice(0, 7)); });
+    const box = el.querySelector('#cal'); UI.loading(box);
+    const [list, cal] = await Promise.all([App.api('rph.list', { from: range.from, to: range.to }), App.api('calendar.list', { from: range.from, to: range.to })]);
+    const byDate = {}; list.rows.forEach((x) => (byDate[x.date] = byDate[x.date] || []).push(x));
+    box.innerHTML = calendarGrid(range, cal, (d) => {
+      const xs = byDate[d] || [];
+      if (!xs.length) return '';
+      const sub = xs.filter((x) => ['SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REVISION_REQUIRED'].includes(x.status)).length;
+      const late = xs.some((x) => x.missing);
+      const color = late ? 'var(--danger)' : sub === xs.length ? 'var(--success)' : 'var(--warning)';
+      return html`<button class="cal-ev" style="background:#F8FAFC;color:${color};font-weight:600" data-date="${d}">${sub}/${xs.length} RPH</button>`;
+    }).s;
+    box.querySelectorAll('[data-date]').forEach((b) => b.onclick = () => { rphListState.view = 'week'; rphListState.date = b.dataset.date; App.go('rph'); });
+    App.icons(box);
+  }
+});
+
+/** Shared month grid. cal = calendar.list result. cellExtra(date) → html. */
+function calendarGrid(range, cal, cellExtra, onEvent) {
+  const start = D.week(range.from, 0).from;
+  const end = D.week(range.to, 0).to;
+  const today = D.today();
+  const wd = cal.workingDays || [0, 1, 2, 3, 4];
+  const evByDate = {};
+  (cal.events || []).forEach((e) => { let d = e.startDate < start ? start : e.startDate; while (d <= e.endDate && d <= end) { (evByDate[d] = evByDate[d] || []).push(e); d = D.add(d, 1); } });
+  const CAT = { PUBLIC_HOLIDAY: '#FDECEC', SCHOOL_HOLIDAY: '#FDECEC', REPLACEMENT_HOLIDAY: '#FDECEC', SPECIAL_HOLIDAY: '#FDECEC', EXAM_WEEK: '#FEF5E6', NO_PDP: '#FDECEC', SCHOOL_ACTIVITY: '#E6F6F4', COCURRICULAR: '#E6F6F4', SPECIAL_SCHEDULE: '#EFF4FF' };
+  const cells = [];
+  for (let d = start; d <= end; d = D.add(d, 1)) {
+    const evs = evByDate[d] || [];
+    const off = evs.some((e) => !e.rphRequired);
+    cells.push(html`<div class="dc ${d < range.from || d > range.to ? 'out' : ''} ${!wd.includes(D.dow(d)) ? 'weekend' : ''} ${off ? 'off' : ''} ${d === today ? 'today' : ''}"><span class="dn">${+d.slice(8)}</span>
+      ${evs.map((e) => html`<button class="cal-ev" style="background:${CAT[e.category] || '#F1F5F9'};color:#0F172A" data-ev="${e.eventId}" title="${e.title}">${e.title}</button>`)}${cellExtra ? cellExtra(d) : ''}</div>`);
+  }
+  return html`<div class="cal-grid" style="min-width:640px">${D.DAYS.map((n) => html`<div class="dh">${n.slice(0, 3)}</div>`)}${cells}</div>`;
+}
+</script>

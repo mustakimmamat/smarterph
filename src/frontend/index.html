@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SMART eRPH AI – SM Sains Setiu</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <?!= include('frontend/css/main'); ?>
+  <?!= include('frontend/css/dashboard'); ?>
+  <?!= include('frontend/css/forms'); ?>
+  <?!= include('frontend/css/responsive'); ?>
+</head>
+<body>
+  <div id="app">
+    <div class="boot"><div class="spinner"></div><p>Memuatkan SMART eRPH AI…</p></div>
+  </div>
+  <div id="toasts" aria-live="polite"></div>
+  <div id="modal-root"></div>
+
+  <?!= include('frontend/login'); ?>
+
+  <?!= include('frontend/js/app'); ?>
+  <?!= include('frontend/js/auth'); ?>
+  <?!= include('frontend/js/dashboard'); ?>
+  <?!= include('frontend/js/rph'); ?>
+  <?!= include('frontend/js/timetable'); ?>
+  <?!= include('frontend/js/calendar'); ?>
+  <?!= include('frontend/js/ai'); ?>
+  <?!= include('frontend/js/review'); ?>
+  <?!= include('frontend/js/reports'); ?>
+  <?!= include('frontend/js/admin'); ?>
+  <?!= include('frontend/js/misc'); ?>
+  <script>App.start();</script>
+</body>
+</html>

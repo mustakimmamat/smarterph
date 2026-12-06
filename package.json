@@ -1,0 +1,17 @@
+{
+  "name": "smart-erph-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SMART eRPH AI – SM Sains Setiu (Google Apps Script Web App)",
+  "scripts": {
+    "test": "node tests/run-tests.js",
+    "dev": "node tools/devserver.js",
+    "ui-test": "node tests/ui-smoke.js",
+    "push": "clasp push",
+    "deploy": "clasp deploy"
+  },
+  "devDependencies": {
+    "chart.js": "4.4.1",
+    "lucide": "0.460.0"
+  }
+}
