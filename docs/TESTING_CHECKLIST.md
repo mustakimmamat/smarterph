@@ -36,7 +36,7 @@ These run the **real** `src/*.js` code inside a Google Apps Script emulator (`te
 | Phase 6 · Backup & recovery | 3 | Confirmation, safety backup, protected tables never restored |
 | Phase 6 · Security hardening | 6 | Unknown actions, privilege escalation attempts, generic server errors |
 
-### A2. Browser UI smoke test: `npm run ui-test` (83 checks)
+### A2. Browser UI smoke test: `npm run ui-test` (84 checks)
 
 This starts the local dev server with a **demo** dataset and simulated AI, then uses Playwright and Chromium to check the following:
 
