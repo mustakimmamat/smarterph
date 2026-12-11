@@ -119,7 +119,7 @@ var DEFAULT_SETTINGS = [
     ['12:50', '13:20'], ['13:20', '13:50'], ['14:00', '14:30'], ['14:30', '15:00']
   ]), 'json', 'academic', 'Waktu PdP (mula, tamat)'],
   ['rph.deadlineDaysAfter', '0', 'number', 'rph', 'RPH dikira "tidak dihantar" jika belum dihantar N hari selepas tarikh PdP'],
-  ['rph.requiredFields', 'topic,contentStandard,learningStandard,objectives,successCriteria,activities,assessment', 'string', 'rph', 'Medan wajib sebelum hantar'],
+  ['rph.requiredFields', 'topic,contentStandard,learningStandard,objectives,successCriteria,activities', 'string', 'rph', 'Medan wajib sebelum hantar'],
   ['rph.autoSaveSeconds', '30', 'number', 'rph', 'Selang auto-simpan (saat)'],
   ['rph.allowSubmitFutureDays', '14', 'number', 'rph', 'Had hari hadapan RPH boleh dihantar'],
   ['ai.enabled', 'true', 'boolean', 'ai', 'Aktifkan ciri AI'],
@@ -264,9 +264,14 @@ var SCHEMA = {
 /** RPH fields editable by the teacher, with max lengths. */
 var RPH_EDITABLE_FIELDS = {
   topic: 300, contentStandard: 2000, learningStandard: 2000, objectives: 2000, successCriteria: 2000,
-  setInduction: 3000, activities: 6000, closure: 3000, materials: 1500, strategies: 1500, pak21: 1500,
-  kbat: 1500, emk: 1500, assessment: 2000, differentiation: 3000, reflection: 3000, followUp: 2000
+  setInduction: 3000, activities: 6000, closure: 3000, reflection: 3000, followUp: 2000
 };
+/**
+ * Fields of the former "Elemen, Bahan & Pentaksiran" section. They are no longer part of the RPH
+ * template (not shown, edited, printed, generated or required). The sheet columns are kept so data in
+ * older records is not destroyed.
+ */
+var RPH_RETIRED_FIELDS = ['materials', 'strategies', 'pak21', 'kbat', 'emk', 'assessment', 'differentiation'];
 
 var RPH_FIELD_LABELS = {
   topic: 'Tajuk', contentStandard: 'Standard Kandungan', learningStandard: 'Standard Pembelajaran',

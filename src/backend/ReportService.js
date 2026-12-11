@@ -185,8 +185,6 @@ var Reports = (function () {
     h += '<div class="section">Standard & Objektif</div><table class="kv">' + row(RPH_FIELD_LABELS.contentStandard, r.contentStandard) + row(RPH_FIELD_LABELS.learningStandard, r.learningStandard) +
       row(RPH_FIELD_LABELS.objectives, r.objectives) + row(RPH_FIELD_LABELS.successCriteria, r.successCriteria) + '</table>';
     h += '<div class="section">Aktiviti PdP</div><table class="kv">' + row(RPH_FIELD_LABELS.setInduction, r.setInduction) + row(RPH_FIELD_LABELS.activities, r.activities) + row(RPH_FIELD_LABELS.closure, r.closure) + '</table>';
-    h += '<div class="section">Elemen & Pentaksiran</div><table class="kv">' + row(RPH_FIELD_LABELS.materials, r.materials) + row(RPH_FIELD_LABELS.strategies, r.strategies) +
-      row(RPH_FIELD_LABELS.pak21, r.pak21) + row(RPH_FIELD_LABELS.kbat, r.kbat) + row(RPH_FIELD_LABELS.emk, r.emk) + row(RPH_FIELD_LABELS.assessment, r.assessment) + row(RPH_FIELD_LABELS.differentiation, r.differentiation) + '</table>';
     var ach = r.studentsTotal !== null && r.studentsTotal !== undefined && r.studentsTotal !== '' ? (r.studentsAchieved === null ? '-' : r.studentsAchieved) + ' / ' + r.studentsTotal + ' murid menguasai objektif' + (r.studentsNotAchieved ? '; ' + r.studentsNotAchieved + ' belum menguasai' : '') : '';
     h += '<div class="section">Refleksi</div><table class="kv">' + row('Pencapaian', ach) + row(RPH_FIELD_LABELS.reflection, r.reflection) + row(RPH_FIELD_LABELS.followUp, r.followUp) + '</table>';
     var sig = (r.status === 'APPROVED' && r.signatureFileId && Settings.get('pdf.showSignature')) ? Files.dataUri(r.signatureFileId) : '';

@@ -47,7 +47,7 @@ var Settings = (function () {
         schoolName: a['school.name'], schoolAddress: a['school.address'], schoolCode: a['school.code'],
         academicYear: a['academic.year'], workingDays: Settings.workingDays(),
         weekStartDay: a['academic.weekStartDay'], periods: a['academic.periods'] || [],
-        requiredFields: Utils.csv(a['rph.requiredFields']), autoSaveSeconds: a['rph.autoSaveSeconds'],
+        requiredFields: Utils.csv(a['rph.requiredFields']).filter(function (f) { return RPH_RETIRED_FIELDS.indexOf(f) === -1; }), autoSaveSeconds: a['rph.autoSaveSeconds'],
         aiEnabled: a['ai.enabled'], aiFeatures: a['ai.features'] || {}, hasLogo: !!a['school.logoFileId'],
         timezone: APP.TZ, version: APP.VERSION
       };

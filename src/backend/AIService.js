@@ -173,7 +173,6 @@ var AI = (function () {
   }
 
   function numbered(arr) { return arr.map(function (x, i) { return (i + 1) + '. ' + (typeof x === 'string' ? x : JSON.stringify(x)); }).join('\n'); }
-  function bullets(arr) { return arr.map(function (x) { return '• ' + (typeof x === 'string' ? x : JSON.stringify(x)); }).join('\n'); }
 
   function s(v, max) { return Utils.clean(v, max || 1500); }
 
@@ -197,15 +196,13 @@ var AI = (function () {
         '',
         'Pulangkan JSON SAHAJA dengan kunci berikut:',
         '{"objectives":[string], "successCriteria":[string], "setInduction":string, "activities":[{"langkah":string,"masa":number,"aktiviti":string}],',
-        ' "closure":string, "strategies":[string], "materials":[string], "pak21":[string], "kbat":[string], "emk":[string],',
-        ' "assessment":[string], "differentiation":{"pemulihan":string,"pengayaan":string}, "contentStandard":string, "learningStandard":string}',
+        ' "closure":string, "contentStandard":string, "learningStandard":string}',
         'Peraturan: objektif bermula "Pada akhir PdP, murid dapat ..." dan boleh diukur; kriteria kejayaan bermula "Murid boleh ..."; ',
         'jumlah "masa" set induksi + aktiviti + penutup tidak melebihi ' + duration + ' minit; aktiviti berpusatkan murid; gunakan istilah DSKP.'
       ].join('\n');
       var r = call({ feature: 'rph', parts: [{ text: prompt }], json: true }, ctx);
       var o = validate(parseJson(r.text), { objectives: 'array', successCriteria: 'array', setInduction: 'string', activities: 'array', closure: 'string',
-        strategies: 'array', materials: 'array', pak21: 'array', kbat: 'array', emk: 'array', assessment: 'array', differentiation: 'object',
-        contentStandard: 'string', learningStandard: 'string' }, ['emk', 'differentiation', 'contentStandard', 'learningStandard', 'materials']);
+        contentStandard: 'string', learningStandard: 'string' }, ['contentStandard', 'learningStandard']);
       var warnings = [];
       var total = 0;
       var steps = o.activities.map(function (a, i) {
@@ -214,16 +211,12 @@ var AI = (function () {
         return 'Langkah ' + (i + 1) + (a.langkah ? ' – ' + Utils.clean(a.langkah, 200) : '') + (m ? ' (' + m + ' minit)' : '') + '\n' + Utils.clean(a.aktiviti || '', 2000);
       });
       if (total > duration) warnings.push('Jumlah masa aktiviti (' + total + ' minit) melebihi tempoh PdP (' + duration + ' minit). Sila semak peruntukan masa.');
-      var diff = o.differentiation && typeof o.differentiation === 'object'
-        ? ['Pemulihan: ' + Utils.clean(o.differentiation.pemulihan || '-', 1500), 'Pengayaan: ' + Utils.clean(o.differentiation.pengayaan || '-', 1500)].join('\n')
-        : Utils.clean(o.differentiation || '', 3000);
       return {
         fields: {
           contentStandard: p.contentStandard ? s(p.contentStandard, 2000) : o.contentStandard,
           learningStandard: p.learningStandard ? s(p.learningStandard, 2000) : o.learningStandard,
           objectives: numbered(o.objectives), successCriteria: numbered(o.successCriteria), setInduction: o.setInduction,
-          activities: steps.join('\n\n'), closure: o.closure, strategies: bullets(o.strategies), materials: bullets(o.materials),
-          pak21: bullets(o.pak21), kbat: bullets(o.kbat), emk: bullets(o.emk), assessment: bullets(o.assessment), differentiation: diff
+          activities: steps.join('\n\n'), closure: o.closure
         },
         warnings: warnings, usage: r.usage, model: r.model
       };
@@ -265,13 +258,13 @@ var AI = (function () {
     /** Quality checker – returns suggestions only (never approves). */
     quality: function (p, ctx) {
       var r0 = p.rphId ? RPH.get({ rphId: p.rphId }, ctx) : (p.data || {});
-      var fields = ['topic', 'contentStandard', 'learningStandard', 'objectives', 'successCriteria', 'setInduction', 'activities', 'closure', 'assessment', 'differentiation', 'reflection'];
+      var fields = ['topic', 'contentStandard', 'learningStandard', 'objectives', 'successCriteria', 'setInduction', 'activities', 'closure', 'reflection'];
       var body = fields.map(function (f) { return (RPH_FIELD_LABELS[f] || f) + ': ' + (s(r0[f], 2500) || '(kosong)'); }).join('\n');
       var dur = r0.startTime && r0.endTime ? (Utils.timeToMinutes(r0.endTime) - Utils.timeToMinutes(r0.startTime)) : null;
       var prompt = [
         'Analisis kualiti RPH berikut' + (dur ? ' (tempoh ' + dur + ' minit)' : '') + '. Beri cadangan penambahbaikan yang spesifik, bukan kelulusan.',
         body, '',
-        'Nilai aspek: Kejelasan objektif; Penjajaran SP–objektif; Penjajaran objektif–aktiviti; Kesesuaian aktiviti; Peruntukan masa; Kesesuaian pentaksiran; Kualiti refleksi.',
+        'Nilai aspek: Kejelasan objektif; Penjajaran SP–objektif; Penjajaran objektif–aktiviti; Kesesuaian aktiviti; Peruntukan masa; Kualiti refleksi.',
         'Pulangkan JSON SAHAJA: {"summary": string, "score": number (1-5), "items":[{"aspect":string,"rating":"BAIK"|"SEDERHANA"|"PERLU_PENAMBAHBAIKAN","comment":string,"suggestion":string}]}'
       ].join('\n');
       var r = call({ feature: 'quality', parts: [{ text: prompt }], json: true, temperature: 0.3 }, ctx);

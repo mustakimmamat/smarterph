@@ -49,7 +49,7 @@ You can view them in **Apps Script editor → Project Settings → Script Proper
 - **Working days**: default Sunday–Thursday (`0,1,2,3,4`), as for Terengganu. Other states use `1,2,3,4,5`.
 - **PdP periods**: the time slots offered by the timetable editor and used for grid detection in CSV imports.
 - **Grace period**: `rph.deadlineDaysAfter`. An RPH counts as *not submitted* when it is still unsubmitted N days after the lesson date. With 0, the deadline is the end of the lesson day.
-- **Required fields**: `rph.requiredFields`, the fields that must be filled before submitting.
+- **Required fields**: `rph.requiredFields`, the fields that must be filled before submitting. Fields of the removed "Elemen, Bahan & Pentaksiran" section (materials, strategies, pak21, kbat, emk, assessment, differentiation) are ignored even if still listed.
 - **Expected RPH** = active timetable sessions × teaching days. Teaching days are working days minus calendar events whose *RPH diperlukan* = No. This is computed live from the data.
 
 ## 5. Review scope rules

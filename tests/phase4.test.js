@@ -46,7 +46,9 @@ suite('Phase 4 · AI RPH generator', () => {
     const r = okRes(call('ai.generateRph', { subject: 'Fizik', className: '4 Al-Biruni', topic: 'Gerakan', duration: 60 }, tokens.guru1));
     ok(r.fields.objectives.startsWith('1. Pada akhir PdP'));
     ok(r.fields.activities.includes('Langkah 2 – Eksperimen (30 minit)'));
-    ok(r.fields.differentiation.includes('Pemulihan: Lembaran asas'));
+    ok(!('differentiation' in r.fields) && !('assessment' in r.fields) && !('pak21' in r.fields), 'retired template fields not generated');
+    const prompt = JSON.parse(state.fetchLog[state.fetchLog.length - 1].params.payload).contents[0].parts[0].text;
+    ok(!prompt.includes('pak21') && !prompt.includes('assessment'), 'prompt does not ask for retired fields');
     eq(r.warnings.length, 0);
   });
   test('time allocation warning when activities exceed duration', () => {

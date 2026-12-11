@@ -218,13 +218,13 @@ PK: `rphId` (ID prefix `RPH`)
 | setInduction | text |  |
 | activities | text |  |
 | closure | text |  |
-| materials | text |  |
-| strategies | text |  |
-| pak21 | text |  |
-| kbat | text |  |
-| emk | text |  |
-| assessment | text |  |
-| differentiation | text |  |
+| materials | text | Retired from the template (kept for older records) |
+| strategies | text | Retired from the template (kept for older records) |
+| pak21 | text | Retired from the template (kept for older records) |
+| kbat | text | Retired from the template (kept for older records) |
+| emk | text | Retired from the template (kept for older records) |
+| assessment | text | Retired from the template (kept for older records) |
+| differentiation | text | Retired from the template (kept for older records) |
 | reflection | text |  |
 | studentsTotal | number |  |
 | studentsAchieved | number |  |

@@ -79,7 +79,7 @@ var RPH = (function () {
   }
 
   function missingRequired(r) {
-    var req = Utils.csv(Settings.get('rph.requiredFields'));
+    var req = Utils.csv(Settings.get('rph.requiredFields')).filter(function (f) { return RPH_RETIRED_FIELDS.indexOf(f) === -1; });
     var missing = req.filter(function (f) { return !r[f] || String(r[f]).trim() === ''; }).map(function (f) { return RPH_FIELD_LABELS[f] || f; });
     ['date', 'startTime', 'endTime', 'subjectId', 'classId'].forEach(function (f) { if (!r[f]) missing.push(f); });
     return missing;
@@ -87,6 +87,57 @@ var RPH = (function () {
 
   function hasContent(r) {
     return CONTENT_FIELDS.some(function (f) { return r[f] && String(r[f]).trim() !== ''; });
+  }
+
+  /** Review actions a teacher creates on their own RPH (submitting / withdrawing). */
+  var OWN_ACTIONS = ['SUBMITTED', 'RESUBMITTED', 'WITHDRAWN'];
+
+  /**
+   * A draft may be deleted when no reviewer has acted on it (only the teacher's own submit/withdraw
+   * entries exist). Review history rows are never deleted.
+   */
+  function deletable(rec, reviews) {
+    if (rec.status !== 'DRAFT' && rec.status !== 'PENDING') return false;
+    return reviews.every(function (v) { return OWN_ACTIONS.indexOf(v.action) > -1; });
+  }
+
+  function reviewsOf(rphId) { return DB.all('RPH_REVIEWS', function (v) { return v.rphId === rphId; }); }
+
+  /** Submits one record. Must run inside the lock. Returns the updated record. */
+  function submitLocked(rphId, ctx, note) {
+    var rec = owned(rphId, ctx);
+    if (RPH_SUBMITTED_SET.indexOf(rec.status) > -1 && rec.status !== 'REVISION_REQUIRED') throw new AppError('RPH ini telah dihantar.', 'ALREADY_SUBMITTED');
+    if (RPH_EDITABLE_SET.indexOf(rec.status) === -1) throw new AppError('RPH tidak boleh dihantar dalam status semasa.', 'INVALID_STATE');
+    var missing = missingRequired(rec);
+    if (missing.length) throw new AppError('RPH belum lengkap. Sila lengkapkan: ' + missing.join(', '), 'INCOMPLETE', { missing: missing });
+    var maxAhead = Number(Settings.get('rph.allowSubmitFutureDays')) || 14;
+    if (Utils.diffDays(Utils.today(), rec.date) > maxAhead) throw new AppError('RPH hanya boleh dihantar ' + maxAhead + ' hari sebelum tarikh PdP.', 'TOO_EARLY');
+    var from = rec.status;
+    var now = Utils.now();
+    rec.status = RPH_STATUS.SUBMITTED;
+    var v = addVersion(rec, ctx, from === 'REVISION_REQUIRED' ? 'Dihantar semula' : 'Dihantar', true);
+    var result = DB.update('RPH_RECORDS', rec.rphId, { status: RPH_STATUS.SUBMITTED, submittedAt: now, versionNo: v, updatedBy: ctx.user.userId });
+    DB.insert('RPH_REVIEWS', { rphId: rec.rphId, teacherId: rec.teacherId, reviewerId: ctx.user.userId, reviewerName: ctx.user.name,
+      action: from === 'REVISION_REQUIRED' ? 'RESUBMITTED' : 'SUBMITTED', fromStatus: from, toStatus: RPH_STATUS.SUBMITTED, comments: Utils.clean(note, 500), rphVersionNo: v, createdAt: now });
+    return result;
+  }
+
+  /** Resolves the records a bulk action applies to: explicit ids, or the teacher's RPH in [from, to]. */
+  function bulkTargets(p, ctx, statuses) {
+    var teacher = Auth.requireTeacher(ctx);
+    if (Array.isArray(p.rphIds) && p.rphIds.length) {
+      if (p.rphIds.length > 150) throw new AppError('Maksimum 150 RPH bagi setiap tindakan.', 'VALIDATION');
+      return p.rphIds.map(function (id) { return DB.get('RPH_RECORDS', String(id)) || { rphId: String(id), missingRecord: true }; });
+    }
+    if (!Utils.isDate(p.from) || !Utils.isDate(p.to) || p.to < p.from) throw new AppError('Julat tarikh tidak sah.', 'VALIDATION');
+    if (Utils.diffDays(p.from, p.to) > 31) throw new AppError('Julat maksimum 31 hari.', 'VALIDATION');
+    return DB.all('RPH_RECORDS', function (r) { return r.teacherId === teacher.teacherId && r.date >= p.from && r.date <= p.to && (!statuses || statuses.indexOf(r.status) > -1); })
+      .sort(function (a, b) { return a.date === b.date ? (a.startTime < b.startTime ? -1 : 1) : (a.date < b.date ? -1 : 1); });
+  }
+
+  function itemInfo(r, lk) {
+    return { rphId: r.rphId, date: r.date || '', day: r.day || (r.date ? Utils.dayName(r.date) : ''), startTime: r.startTime || '', endTime: r.endTime || '',
+      subjectName: lk.subjects[r.subjectId] ? lk.subjects[r.subjectId].name : '', className: lk.classes[r.classId] ? lk.classes[r.classId].name : '', topic: r.topic || '', status: r.status || '' };
   }
 
   var api = {
@@ -107,6 +158,8 @@ var RPH = (function () {
       var lk = lookups();
       var slots = Compliance.slotsForTeacher(teacher.teacherId, from, to);
       var slotByKey = Utils.indexBy(slots, 'slotKey');
+      var revBy = {};
+      DB.all('RPH_REVIEWS', function (v) { return v.teacherId === teacher.teacherId; }).forEach(function (v) { (revBy[v.rphId] = revBy[v.rphId] || []).push(v); });
       var rows = DB.all('RPH_RECORDS', function (r) { return r.teacherId === teacher.teacherId && r.date >= from && r.date <= to; }).map(function (r) {
         var s = slotByKey[r.slotKey];
         var light = Utils.pick(r, ['rphId', 'date', 'day', 'startTime', 'endTime', 'subjectId', 'classId', 'topic', 'status', 'submittedAt', 'reviewerName', 'reviewedAt', 'versionNo', 'aiAssisted', 'updatedAt', 'reflection', 'sessionId', 'slotKey']);
@@ -114,6 +167,9 @@ var RPH = (function () {
         delete light.reflection;
         light.missing = s ? s.missing : false;
         light.expected = !!s;
+        light.canDelete = deletable(r, revBy[r.rphId] || []);
+        light.canWithdraw = r.status === RPH_STATUS.SUBMITTED;
+        light.canSubmit = RPH_EDITABLE_SET.indexOf(r.status) > -1;
         return decorate(light, lk);
       });
       var withRecord = {};
@@ -145,7 +201,8 @@ var RPH = (function () {
         canEdit: a.isOwner && RPH_EDITABLE_SET.indexOf(r.status) > -1,
         canEditReflection: a.isOwner,
         canSubmit: a.isOwner && RPH_EDITABLE_SET.indexOf(r.status) > -1,
-        canDelete: a.isOwner && (r.status === 'DRAFT' || r.status === 'PENDING') && !r.reviews.length,
+        canDelete: a.isOwner && deletable(r, r.reviews),
+        canWithdraw: a.isOwner && r.status === RPH_STATUS.SUBMITTED,
         canReview: a.canReview && ['SUBMITTED', 'UNDER_REVIEW'].indexOf(r.status) > -1 && Auth.can(ctx, 'review.rph'),
         canApprove: a.canReview && ['SUBMITTED', 'UNDER_REVIEW'].indexOf(r.status) > -1 && Auth.can(ctx, 'review.approve')
       };
@@ -204,22 +261,7 @@ var RPH = (function () {
     /** Submits for review. Protected against duplicate submissions (state re-checked inside the lock). */
     submit: function (p, ctx) {
       var result;
-      DB.withLock(function () {
-        var rec = owned(p.rphId, ctx);
-        if (RPH_SUBMITTED_SET.indexOf(rec.status) > -1 && rec.status !== 'REVISION_REQUIRED') throw new AppError('RPH ini telah dihantar.', 'ALREADY_SUBMITTED');
-        if (RPH_EDITABLE_SET.indexOf(rec.status) === -1) throw new AppError('RPH tidak boleh dihantar dalam status semasa.', 'INVALID_STATE');
-        var missing = missingRequired(rec);
-        if (missing.length) throw new AppError('RPH belum lengkap. Sila lengkapkan: ' + missing.join(', '), 'INCOMPLETE', { missing: missing });
-        var maxAhead = Number(Settings.get('rph.allowSubmitFutureDays')) || 14;
-        if (Utils.diffDays(Utils.today(), rec.date) > maxAhead) throw new AppError('RPH hanya boleh dihantar ' + maxAhead + ' hari sebelum tarikh PdP.', 'TOO_EARLY');
-        var from = rec.status;
-        var now = Utils.now();
-        rec.status = RPH_STATUS.SUBMITTED;
-        var v = addVersion(rec, ctx, from === 'REVISION_REQUIRED' ? 'Dihantar semula' : 'Dihantar', true);
-        result = DB.update('RPH_RECORDS', rec.rphId, { status: RPH_STATUS.SUBMITTED, submittedAt: now, versionNo: v, updatedBy: ctx.user.userId });
-        DB.insert('RPH_REVIEWS', { rphId: rec.rphId, teacherId: rec.teacherId, reviewerId: ctx.user.userId, reviewerName: ctx.user.name,
-          action: from === 'REVISION_REQUIRED' ? 'RESUBMITTED' : 'SUBMITTED', fromStatus: from, toStatus: RPH_STATUS.SUBMITTED, comments: Utils.clean(p.note, 500), rphVersionNo: v, createdAt: now });
-      });
+      DB.withLock(function () { result = submitLocked(p.rphId, ctx, p.note); });
       Audit.log(ctx, 'RPH_SUBMIT', 'RPH_RECORDS', result.rphId, { date: result.date, versionNo: result.versionNo });
       var reviewers = Scope.reviewersOf(result.teacherId);
       var lk = lookups(); decorate(result, lk);
@@ -228,19 +270,102 @@ var RPH = (function () {
       return { rphId: result.rphId, status: result.status, submittedAt: result.submittedAt };
     },
 
-    /** Deletes an eligible draft (never submitted, no review history). */
+    /**
+     * Bulk / weekly submission. p.rphIds, or p.from + p.to (e.g. Sunday–Thursday) for all of the
+     * teacher's editable RPH in that range. Each record is validated on its own: complete ones are
+     * submitted, the rest are reported with the reason. p.dryRun only checks (nothing is written).
+     * Reviewers get one notification for the whole batch.
+     */
+    submitMany: function (p, ctx) {
+      var teacher = Auth.requireTeacher(ctx);
+      var lk = lookups();
+      var targets = bulkTargets(p, ctx, RPH_EDITABLE_SET);
+      var maxAhead = Number(Settings.get('rph.allowSubmitFutureDays')) || 14;
+      var out = { submitted: [], ready: [], skipped: [], notGenerated: 0, dryRun: !!p.dryRun };
+      if (!p.rphIds && p.from) {
+        out.notGenerated = Compliance.slotsForTeacher(teacher.teacherId, p.from, p.to).filter(function (s) { return !s.rphId; }).length;
+      }
+      targets.forEach(function (r) {
+        var info = itemInfo(r, lk);
+        if (r.missingRecord) { info.reason = 'RPH tidak dijumpai.'; out.skipped.push(info); return; }
+        if (p.dryRun) {
+          try {
+            if (r.teacherId !== teacher.teacherId) throw new AppError('Bukan RPH anda.', 'FORBIDDEN');
+            if (RPH_EDITABLE_SET.indexOf(r.status) === -1) throw new AppError('Telah dihantar.', 'ALREADY_SUBMITTED');
+            var missing = missingRequired(r);
+            if (missing.length) { info.missing = missing; throw new AppError('Belum lengkap: ' + missing.join(', '), 'INCOMPLETE'); }
+            if (Utils.diffDays(Utils.today(), r.date) > maxAhead) throw new AppError('Terlalu awal (had ' + maxAhead + ' hari).', 'TOO_EARLY');
+            out.ready.push(info);
+          } catch (e) { info.reason = e.message; out.skipped.push(info); }
+          return;
+        }
+        try {
+          var res;
+          DB.withLock(function () { res = submitLocked(r.rphId, ctx, p.note); });
+          info.status = res.status; out.submitted.push(info);
+        } catch (e) { info.reason = e.message; if (e.details && e.details.missing) info.missing = e.details.missing; out.skipped.push(info); }
+      });
+      if (!p.dryRun && out.submitted.length) {
+        var dates = out.submitted.map(function (x) { return x.date; }).sort();
+        Audit.log(ctx, 'RPH_SUBMIT_BULK', 'RPH_RECORDS', '', { count: out.submitted.length, from: dates[0], to: dates[dates.length - 1], rphIds: out.submitted.map(function (x) { return x.rphId; }).slice(0, 60) });
+        var range = dates[0] === dates[dates.length - 1] ? Utils.displayDate(dates[0]) : Utils.displayDate(dates[0]) + ' – ' + Utils.displayDate(dates[dates.length - 1]);
+        Notify.sendMany(Scope.reviewersOf(teacher.teacherId), 'RPH_SUBMITTED', out.submitted.length + ' RPH baharu untuk disemak',
+          ctx.user.name + ' menghantar ' + out.submitted.length + ' RPH bagi ' + range + '.', '#/review');
+      }
+      return out;
+    },
+
+    /**
+     * Withdraws a submitted RPH the reviewer has not started (SUBMITTED → DRAFT) so the teacher can
+     * edit or delete it. Accepts p.rphId or p.rphIds. A WITHDRAWN entry is appended to the history.
+     */
+    withdraw: function (p, ctx) {
+      var ids = p.rphIds && p.rphIds.length ? p.rphIds.slice(0, 150) : [p.rphId];
+      var out = { withdrawn: [], skipped: [] };
+      ids.forEach(function (id) {
+        try {
+          DB.withLock(function () {
+            var rec = owned(id, ctx);
+            if (rec.status === RPH_STATUS.UNDER_REVIEW) throw new AppError('Penyemak sudah mula menyemak RPH ini.', 'INVALID_STATE');
+            if (rec.status !== RPH_STATUS.SUBMITTED) throw new AppError('Hanya RPH berstatus "Dihantar" boleh ditarik balik.', 'INVALID_STATE');
+            var now = Utils.now();
+            rec.status = RPH_STATUS.DRAFT;
+            var v = addVersion(rec, ctx, 'Ditarik balik', true);
+            DB.update('RPH_RECORDS', rec.rphId, { status: RPH_STATUS.DRAFT, submittedAt: '', versionNo: v, updatedBy: ctx.user.userId });
+            DB.insert('RPH_REVIEWS', { rphId: rec.rphId, teacherId: rec.teacherId, reviewerId: ctx.user.userId, reviewerName: ctx.user.name,
+              action: 'WITHDRAWN', fromStatus: RPH_STATUS.SUBMITTED, toStatus: RPH_STATUS.DRAFT, comments: Utils.clean(p.note, 500), rphVersionNo: v, createdAt: now });
+          });
+          out.withdrawn.push(id);
+        } catch (e) { if (!p.rphIds) throw e; out.skipped.push({ rphId: id, reason: e.message }); }
+      });
+      if (out.withdrawn.length) Audit.log(ctx, 'RPH_WITHDRAW', 'RPH_RECORDS', out.withdrawn.length === 1 ? out.withdrawn[0] : '', { count: out.withdrawn.length, rphIds: out.withdrawn.slice(0, 60) });
+      return out;
+    },
+
+    /** Deletes an eligible draft (no reviewer action on it). Review history rows are kept. */
     remove: function (p, ctx) {
       var rec;
       DB.withLock(function () {
         rec = owned(p.rphId, ctx);
-        if (rec.status !== 'DRAFT' && rec.status !== 'PENDING') throw new AppError('Hanya RPH draf boleh dipadam.', 'NOT_DELETABLE');
-        if (DB.find('RPH_REVIEWS', function (v) { return v.rphId === rec.rphId; })) throw new AppError('RPH yang mempunyai sejarah semakan tidak boleh dipadam.', 'NOT_DELETABLE');
+        if (rec.status !== 'DRAFT' && rec.status !== 'PENDING') throw new AppError('Hanya RPH draf boleh dipadam. Tarik balik RPH yang telah dihantar dahulu.', 'NOT_DELETABLE');
+        if (!deletable(rec, reviewsOf(rec.rphId))) throw new AppError('RPH yang telah disemak oleh penyemak tidak boleh dipadam.', 'NOT_DELETABLE');
         var versions = DB.all('RPH_VERSIONS', function (v) { return v.rphId === rec.rphId; }).map(function (v) { return v.versionId; });
         if (versions.length) DB.removeMany('RPH_VERSIONS', versions);
         DB.remove('RPH_RECORDS', rec.rphId);
       });
       Audit.log(ctx, 'RPH_DELETE', 'RPH_RECORDS', rec.rphId, { date: rec.date, classId: rec.classId, topic: rec.topic });
       return true;
+    },
+
+    /** Bulk delete of eligible drafts; ineligible ones are reported, not deleted. */
+    removeMany: function (p, ctx) {
+      var ids = (p.rphIds || []).slice(0, 150);
+      if (!ids.length) throw new AppError('Tiada RPH dipilih.', 'VALIDATION');
+      var out = { deleted: [], skipped: [] };
+      ids.forEach(function (id) {
+        try { api.remove({ rphId: id }, ctx); out.deleted.push(id); } catch (e) { out.skipped.push({ rphId: id, reason: e.message }); }
+      });
+      return out;
     },
 
     /**

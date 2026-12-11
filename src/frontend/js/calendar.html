@@ -76,7 +76,7 @@ App.register('academic', {
       el.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => { periods.splice(+b.dataset.rm, 1); draw(); });
       el.querySelectorAll('[data-p]').forEach((i) => i.onchange = () => { periods[+i.dataset.p][+i.dataset.k] = i.value; });
       const rules = el.querySelector('#rules');
-      const fields = ['topic', 'contentStandard', 'learningStandard', 'objectives', 'successCriteria', 'setInduction', 'activities', 'closure', 'materials', 'strategies', 'pak21', 'kbat', 'emk', 'assessment', 'differentiation', 'reflection'];
+      const fields = ['topic', 'contentStandard', 'learningStandard', 'objectives', 'successCriteria', 'setInduction', 'activities', 'closure', 'reflection'];
       rules.innerHTML = html`<div class="field"><label>Tempoh tangguh (hari) sebelum RPH dikira "tidak dihantar"</label><input type="number" min="0" max="14" class="input" id="dl" value="${App.state.settings._deadline ?? 0}"><span class="hint">0 = mesti dihantar sebelum hari PdP berakhir.</span></div>
         <div class="field"><label>Selang auto-simpan (saat)</label><input type="number" min="10" max="600" class="input" id="as" value="${s.autoSaveSeconds}"></div>
         <div class="field"><label>Medan wajib sebelum hantar</label><div class="perm-grid">${fields.map((k) => html`<label class="check"><input type="checkbox" class="rf" value="${k}" ${s.requiredFields.includes(k) ? raw('checked') : ''}> ${RPH_LABELS[k] || k}</label>`)}</div></div>`.s;
