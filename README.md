@@ -105,7 +105,7 @@ npm install
 ```
 
 ```bash
-npm test                 # 152 backend tests (all 6 phases) in the GAS emulator
+npm test                 # 155 backend tests (all 6 phases) in the GAS emulator
 ```
 
 ```bash
