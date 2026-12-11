@@ -88,6 +88,9 @@ function getRoutes_() {
   'review.return': { perm: 'review.approve', handler: function (p, ctx) { return Review.returnForRevision(p, ctx); } },
   'review.comment': { perm: 'review.rph', handler: function (p, ctx) { return Review.comment(p, ctx); } },
   'review.history': { perm: ['review.history', 'rph.own'], handler: function (p, ctx) { return Review.history(p, ctx); } },
+  'review.weekQueue': { perm: 'review.rph', handler: function (p, ctx) { return Review.weekQueue(p, ctx); } },
+  'review.week': { perm: ['review.rph', 'rph.own'], handler: function (p, ctx) { return Review.week(p, ctx); } },
+  'review.decideWeek': { perm: 'review.approve', handler: function (p, ctx) { return Review.decideWeek(p, ctx); } },
   'review.bulkApprove': { perm: 'review.approve', handler: function (p, ctx) { return Review.bulkApprove(p, ctx); } },
 
   /* ---- monitoring & reports ---- */

@@ -367,7 +367,7 @@ const App = (() => {
     const nav = document.getElementById('nav'); if (!nav) return;
     const cur = (location.hash.replace(/^#\/?/, '').split('?')[0]) || '';
     nav.innerHTML = html`${visibleItems(state.portal).map((i) => i.s ? html`<div class="nav-label">${i.s}</div>` :
-      html`<a href="#/${i.id}" class="${cur === i.id || cur.startsWith(i.id + '/') ? 'active' : ''}">${UI.icon(i.icon)}<span>${i.label}</span>${i.id === 'notifications' && state.unread ? html`<span class="badge-count">${state.unread}</span>` : ''}</a>`)}`;
+      html`<a href="#/${i.id}" class="${cur === i.id || cur.startsWith(i.id + '/') || (views[cur.split('/')[0]] || {}).navAs === i.id ? 'active' : ''}">${UI.icon(i.icon)}<span>${i.label}</span>${i.id === 'notifications' && state.unread ? html`<span class="badge-count">${state.unread}</span>` : ''}</a>`)}`;
     nav.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => document.body.classList.remove('nav-open')));
     icons(nav);
   }

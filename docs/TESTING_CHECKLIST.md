@@ -10,7 +10,7 @@ Record the result (✅ / ❌ + note), the tester and the date for every Part B a
 
 ## Part A – Automated tests (run before every deployment)
 
-### A1. Backend tests: `npm test` (186 tests, all passing at the time of writing)
+### A1. Backend tests: `npm test` (196 tests, all passing at the time of writing)
 
 These run the **real** `src/*.js` code inside a Google Apps Script emulator (`tests/gas-mocks.js`), which provides in-memory Sheets, Drive, Properties, Cache, Lock, UrlFetch (Gemini mocked), Utilities and Session. Files are loaded in reverse order to prove the code does not depend on load order.
 
@@ -36,7 +36,7 @@ These run the **real** `src/*.js` code inside a Google Apps Script emulator (`te
 | Phase 6 · Backup & recovery | 3 | Confirmation, safety backup, protected tables never restored |
 | Phase 6 · Security hardening | 6 | Unknown actions, privilege escalation attempts, generic server errors |
 
-### A2. Browser UI smoke test: `npm run ui-test` (84 checks)
+### A2. Browser UI smoke test: `npm run ui-test` (87 checks)
 
 This starts the local dev server with a **demo** dataset and simulated AI, then uses Playwright and Chromium to check the following:
 

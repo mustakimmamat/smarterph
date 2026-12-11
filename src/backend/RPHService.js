@@ -371,7 +371,7 @@ var RPH = (function () {
         Audit.log(ctx, 'RPH_SUBMIT_BULK', 'RPH_RECORDS', '', { count: out.submitted.length, from: dates[0], to: dates[dates.length - 1], rphIds: out.submitted.map(function (x) { return x.rphId; }).slice(0, 60) });
         var range = dates[0] === dates[dates.length - 1] ? Utils.displayDate(dates[0]) : Utils.displayDate(dates[0]) + ' – ' + Utils.displayDate(dates[dates.length - 1]);
         Notify.sendMany(Scope.reviewersOf(teacher.teacherId), 'RPH_SUBMITTED', out.submitted.length + ' RPH baharu untuk disemak',
-          ctx.user.name + ' menghantar ' + out.submitted.length + ' RPH bagi ' + range + '.', '#/review');
+          ctx.user.name + ' menghantar ' + out.submitted.length + ' RPH bagi ' + range + '.', '#/review-week/' + teacher.teacherId + '/' + Utils.weekRange(dates[0], Settings.get('academic.weekStartDay')).from);
       }
       return out;
     },

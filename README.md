@@ -30,6 +30,7 @@ A daily lesson plan (Rancangan Pengajaran Harian, RPH) management system for SM 
 | Daily RPH page (*RPH Harian*): every class of one day on one page – edit, save, AI-generate all classes in one request, submit and print/PDF together | ✅ / 🔌 | AI needs a Gemini key (tested with mocked responses); PDF needs the live server. |
 | Managers who also teach (e.g. Super Admin): their RPH appear in review lists, dashboards and reports (marked "Anda") and are approved by another reviewer – never by themselves | ✅ | |
 | Weekly RPH: generate a week from the timetable; submit a whole week (e.g. Sunday–Thursday) or a selection in one go, with a check of what is ready; withdraw a submitted RPH (before review starts) to edit or delete it; bulk delete | ✅ | Reviewers get one notification per batch. Review history is never deleted. |
+| Weekly review: the review queue shows one row per teacher per week; the reviewer opens the teacher's whole week (all RPH by day, expected vs submitted slots), marks each RPH Lulus or Pulangkan with its own note, and sends one decision; the week prints as one document | ✅ | Every RPH still gets its own append-only review record; the teacher gets one summary notification. The single-RPH list is still available. |
 | RPH PDF (`HtmlBlob.getAs('application/pdf')`) | 🔌 | The HTML is generated and tested. PDF conversion itself only runs on Google's servers. |
 | Timetable: manual entry, conflict detection, CSV upload (list and grid layouts) with a verification step | ✅ | |
 | Timetable: Excel upload | 🔌 | Needs the **Drive advanced service (v3)**, already declared in `appsscript.json`. |
@@ -108,7 +109,7 @@ npm install
 ```
 
 ```bash
-npm test                 # 186 backend tests (all 8 phases) in the GAS emulator
+npm test                 # 196 backend tests (all 9 phases) in the GAS emulator
 ```
 
 ```bash

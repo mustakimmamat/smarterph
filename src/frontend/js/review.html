@@ -1,15 +1,16 @@
 <script>
 /* review.js – RPH review queue, review detail, review history, digital signature */
 
-const reviewState = { status: '', teacherId: '', subjectId: '', from: '', to: '' };
+const reviewState = { status: '', teacherId: '', subjectId: '', from: '', to: '', mode: 'week' };
 
 App.register('review', {
   title: (segs) => segs[1] ? 'Semak RPH' : 'Semakan RPH', perm: 'review.rph',
   async render(el, { params }) {
     if (params[0]) return reviewDetail(el, params[0]);
     const [ms, teachers] = await Promise.all([App.master(), App.api('users.teacherOptions')]);
-    el.innerHTML = html`<div class="page-head"><div><h1>Semakan RPH</h1><p>RPH yang dihantar oleh guru di bawah skop semakan anda. Paling lama menunggu dipaparkan dahulu.</p></div>
+    el.innerHTML = html`<div class="page-head"><div><h1>Semakan RPH</h1><p>RPH yang dihantar oleh guru di bawah skop semakan anda. Klik nama guru untuk menilai semua RPH minggu tersebut sekali gus.</p></div>
       <div class="page-actions"><button class="btn hidden" id="bulk">${UI.icon('check-check')} Luluskan dipilih (<span id="nsel">0</span>)</button></div></div>
+      <div class="tabs" id="mode"><button data-mode="week">${UI.icon('users')} Ikut guru (mingguan)</button><button data-mode="list">${UI.icon('list')} Senarai setiap RPH</button></div>
       <div class="card"><div class="card-body"><div class="filters">
         <div class="field"><label>Status</label><select class="select" id="f-status"><option value="">Menunggu semakan</option><option value="SUBMITTED">Dihantar</option><option value="UNDER_REVIEW">Dalam semakan</option><option value="APPROVED">Diluluskan</option><option value="REVISION_REQUIRED">Perlu pembetulan</option></select></div>
         <div class="field"><label>Guru</label><select class="select" id="f-teacher">${UI.options(teachers, 'teacherId', 'name', reviewState.teacherId, 'Semua guru')}</select></div>
@@ -25,8 +26,26 @@ App.register('review', {
     const load = async () => {
       ['status', 'teacher', 'subject', 'from', 'to'].forEach((k) => { reviewState[k === 'teacher' ? 'teacherId' : k === 'subject' ? 'subjectId' : k] = el.querySelector('#f-' + k).value; });
       UI.loading(el.querySelector('#tbl'));
-      data = await App.api('review.queue', reviewState);
+      el.querySelectorAll('#mode button').forEach((b) => b.classList.toggle('active', b.dataset.mode === reviewState.mode));
       selected.clear(); refreshSel();
+      if (reviewState.mode === 'week') {
+        const wk = await App.api('review.weekQueue', reviewState);
+        UI.table(el.querySelector('#tbl'), {
+          rows: wk.rows, search: true, searchKeys: ['teacherName', 'departmentName', 'subjects', 'classes'], pageSize: 20,
+          empty: UI.empty('Tiada RPH untuk disemak', 'Semua RPH dalam skop anda telah disemak.', 'clipboard-check'),
+          onRow: (g) => App.go(`review-week/${g.teacherId}/${g.from}`),
+          columns: [
+            { key: 'teacherName', label: 'Guru', render: (g) => html`<b>${g.teacherName}</b>${g.isOwn ? html` <span class="badge b-blue plain" title="RPH anda perlu disemak oleh penyemak lain">Anda</span>` : ''}<div class="small muted">${g.departmentName}</div>` },
+            { key: 'from', label: 'Minggu', render: (g) => html`${weekLabel(g)}` },
+            { key: 'count', label: 'RPH', render: (g) => html`<b>${g.count}</b> RPH<div class="small muted">${[g.submitted + g.underReview ? (g.submitted + g.underReview) + ' menunggu' : '', g.approved ? g.approved + ' lulus' : '', g.revision ? g.revision + ' pembetulan' : ''].filter(Boolean).join(' • ')}</div>` },
+            { key: 'subjects', label: 'Subjek / Kelas', render: (g) => html`${g.subjects}<div class="small muted">${g.classes}</div>` },
+            { key: 'firstSubmittedAt', label: 'Dihantar', render: (g) => html`${D.showDT(g.firstSubmittedAt)}${g.waitingDays > 3 ? html`<div class="small" style="color:var(--danger)">${g.waitingDays} hari menunggu</div>` : ''}` },
+            { label: '', sortable: false, render: () => html`<span class="btn btn-sm btn-primary">${UI.icon('clipboard-check')} Semak minggu</span>` }
+          ]
+        });
+        return;
+      }
+      data = await App.api('review.queue', reviewState);
       const selectable = (r) => data.canApprove && !r.isOwn && ['SUBMITTED', 'UNDER_REVIEW'].includes(r.status);
       table = UI.table(el.querySelector('#tbl'), {
         rows: data.rows, search: true, searchKeys: ['teacherName', 'subjectName', 'className', 'topic'], pageSize: 20,
@@ -46,6 +65,7 @@ App.register('review', {
       table.update(data.rows);
     };
     el.querySelectorAll('.filters select, .filters input').forEach((i) => i.onchange = () => load().catch((e) => UI.error(el.querySelector('#tbl'), e, load)));
+    el.querySelectorAll('#mode button').forEach((b) => b.onclick = () => { reviewState.mode = b.dataset.mode; load().catch((e) => UI.error(el.querySelector('#tbl'), e, load)); });
     bulkBtn.onclick = async () => {
       const comments = await UI.prompt({ title: `Luluskan ${selected.size} RPH`, label: 'Ulasan (pilihan) – akan direkodkan untuk setiap RPH', required: false, confirmText: 'Luluskan semua' });
       if (comments === null) return;
@@ -55,6 +75,96 @@ App.register('review', {
       });
     };
     await load();
+  }
+});
+
+/* ---------------- weekly review: all RPH of one teacher for one week ---------------- */
+App.register('review-week', {
+  title: 'Semakan RPH Mingguan', perm: ['review.rph', 'rph.own'], portal: 'MANAGEMENT', navAs: 'review',
+  async render(el, { params }) {
+    const [teacherId, from] = params;
+    if (!teacherId || !/^\d{4}-\d{2}-\d{2}$/.test(from || '')) return App.go('review');
+    const w = await App.api('review.week', { teacherId, from, start: true });
+    const s = w.summary;
+    const reviewable = w.rows.filter((r) => r.reviewable);
+    const decide = w.canApprove && reviewable.length;
+    const stat = (icon, val, lbl, color) => html`<div class="stat"><div class="s-ico ic-${color}">${UI.icon(icon)}</div><div><div class="s-val">${val}</div><div class="s-lbl">${lbl}</div></div></div>`;
+    const days = []; w.rows.forEach((r) => { if (!days.includes(r.date)) days.push(r.date); });
+    el.innerHTML = html`<div class="page-head"><div><a href="#/review" class="small">${UI.icon('arrow-left')} Kembali ke senarai semakan</a>
+        <h1>${w.teacherName}</h1><p>RPH minggu <b>${weekLabel(w)}</b> • ${w.rows.length} RPH</p></div>
+      <div class="page-actions">
+        <button class="btn btn-sm" id="prev" title="Minggu sebelumnya">${UI.icon('chevron-left')}</button><button class="btn btn-sm" id="next" title="Minggu seterusnya">${UI.icon('chevron-right')}</button>
+        <button class="btn" id="expand">${UI.icon('chevrons-down-up')} <span>Kembangkan semua</span></button>
+        <button class="btn" id="print" ${w.rows.length ? '' : raw('disabled')}>${UI.icon('printer')} Cetak minggu</button></div></div>
+      ${w.isOwn ? html`<div class="alert alert-info" style="margin-bottom:14px">${UI.icon('info')}<div>Ini RPH anda sendiri. Ia perlu disemak oleh penyemak lain.</div></div>` : ''}
+      <div class="stats">${stat('calendar-clock', s.expected, 'Slot PdP dijangka', 'navy')}${stat('send', s.submitted, 'Dihantar', 'teal')}${stat('hourglass', s.pendingReview, 'Menunggu semakan', 'blue')}${stat('badge-check', s.approved, 'Diluluskan', 'green')}${stat('rotate-ccw', s.revision, 'Perlu pembetulan', 'amber')}</div>
+      ${w.notSubmitted.length ? html`<div class="alert alert-warning" style="margin-bottom:14px">${UI.icon('alert-triangle')}<div><b>${w.notSubmitted.length} slot belum dihantar:</b> ${w.notSubmitted.map((x) => `${x.day} ${D.show(x.date)} ${x.startTime}`).join(', ')}</div></div>` : ''}
+      ${!w.rows.length ? UI.empty('Tiada RPH pada minggu ini', 'Guru belum menjana atau menghantar RPH bagi minggu ini.', 'calendar-x') : ''}
+      <div class="grid grid-main"><div class="stack" id="cards">
+        ${days.map((d) => html`<h3 style="margin:6px 0 0">${D.long(d)}</h3>${w.rows.filter((r) => r.date === d).map((r) => html`
+          <div class="card wk-card" data-id="${r.rphId}"><div class="card-head" style="flex-wrap:wrap;gap:8px">
+            <h2 style="flex:1;min-width:200px">${r.startTime}–${r.endTime} • ${r.subjectName} • ${r.className}<div class="small muted" style="font-weight:400">${r.topic || 'Tiada tajuk'}${r.aiAssisted ? ' • Dibantu AI' : ''}</div></h2>
+            ${UI.status(r.status)}
+            ${decide && r.reviewable ? html`<div class="row wk-dec" style="gap:12px"><label class="check"><input type="radio" name="d-${r.rphId}" value="approve" checked> Lulus</label><label class="check"><input type="radio" name="d-${r.rphId}" value="return"> Pulangkan</label></div>` : ''}
+          </div>
+          ${decide && r.reviewable ? html`<div class="card-body wk-note hidden" style="padding-top:0"><div class="field"><label>Catatan pembetulan untuk RPH ini</label><textarea class="textarea" rows="2" maxlength="1000" placeholder="Apa yang perlu dibetulkan (min. 5 aksara)"></textarea></div></div>` : ''}
+          ${r.missingRequired && r.missingRequired.length ? html`<div class="card-body" style="padding-top:0"><div class="small" style="color:var(--warning)">${UI.icon('alert-triangle')} Medan wajib belum lengkap: ${r.missingRequired.map((k) => RPH_LABELS[k] || k).join(', ')}</div></div>` : ''}
+          <details class="wk-det"><summary class="card-body small" style="cursor:pointer;padding-top:0">Lihat kandungan RPH</summary><div class="card-body">
+            ${RPH_SECTIONS.map((sec) => html`<div class="section-title">${UI.icon(sec.icon)} ${sec.title}</div>${sec.fields.map((f) => readField(f[1], r[f[0]]))}`)}
+            ${r.reflection ? readField('Refleksi', r.reflection) : ''}
+            ${r.reviews.length ? html`<div class="section-title">${UI.icon('history')} Sejarah semakan</div>${reviewTimeline(r.reviews)}` : ''}
+            <p class="small"><a href="#/review/${r.rphId}">Buka RPH ini secara berasingan (analisis AI, ulasan)</a></p>
+          </div></details></div>`)}`)}
+      </div>
+      <div class="stack">
+        ${decide ? html`<div class="card" style="position:sticky;top:12px"><div class="card-head"><h2>Keputusan Semakan Minggu</h2></div><div class="card-body stack">
+          <p class="small muted" style="margin:0">${reviewable.length} RPH menunggu keputusan. Semua ditanda <b>Lulus</b> secara lalai – tukar kepada <b>Pulangkan</b> bagi RPH yang perlu dibetulkan.</p>
+          <div class="field"><label>Ulasan keseluruhan (pilihan)</label><textarea class="textarea" id="cm" rows="4" maxlength="2000" placeholder="Ulasan untuk RPH minggu ini"></textarea></div>
+          <label class="check"><input type="checkbox" id="usesig" ${App.state.user.hasSignature ? raw('checked') : raw('disabled')}> Sertakan tandatangan digital saya</label>
+          ${!App.state.user.hasSignature ? html`<p class="small muted" style="margin:0">Belum ada tandatangan. <a href="#/approval">Muat naik tandatangan</a>.</p>` : ''}
+          <p class="small" id="tally" style="margin:0"></p>
+          <button class="btn btn-success" id="submit">${UI.icon('check-circle-2')} Hantar keputusan</button>
+        </div></div>`
+        : html`<div class="alert alert-info">${UI.icon('info')} ${w.isOwn ? 'Anda tidak boleh menyemak RPH sendiri.' : !reviewable.length ? 'Tiada RPH yang menunggu semakan pada minggu ini.' : 'Peranan anda boleh melihat dan mengulas (buka setiap RPH) tetapi tidak meluluskan.'}</div>`}
+      </div></div>`;
+    const go = (n) => App.go(`review-week/${teacherId}/${D.add(w.from, n)}`);
+    el.querySelector('#prev').onclick = () => go(-7);
+    el.querySelector('#next').onclick = () => go(7);
+    let open = false;
+    el.querySelector('#expand').onclick = (e) => { open = !open; el.querySelectorAll('.wk-det').forEach((d) => d.open = open); e.currentTarget.querySelector('span').textContent = open ? 'Lipat semua' : 'Kembangkan semua'; };
+    el.querySelector('#print').onclick = (e) => UI.busy(e.currentTarget, async () => {
+      try { UI.printHtml((await App.api('rph.dayHtml', { teacherId, from: w.from, to: w.to })).html); } catch (err) { UI.toast(err.message, 'error'); }
+    });
+    if (!decide) return;
+    const choice = (id) => (el.querySelector(`input[name="d-${id}"]:checked`) || {}).value;
+    const tally = () => {
+      const n = { approve: 0, return: 0 }; reviewable.forEach((r) => n[choice(r.rphId)]++);
+      el.querySelector('#tally').innerHTML = html`<b>${n.approve}</b> akan diluluskan • <b>${n.return}</b> akan dipulangkan`.s;
+    };
+    el.querySelectorAll('.wk-card').forEach((c) => c.querySelectorAll('.wk-dec input').forEach((i) => i.onchange = () => {
+      const ret = choice(c.dataset.id) === 'return';
+      c.querySelector('.wk-note').classList.toggle('hidden', !ret);
+      if (ret) c.querySelector('.wk-note textarea').focus();
+      tally();
+    }));
+    tally();
+    el.querySelector('#submit').onclick = (e) => UI.busy(e.currentTarget, async () => {
+      const general = el.querySelector('#cm').value.trim();
+      const approveIds = [], returnItems = [];
+      for (const r of reviewable) {
+        if (choice(r.rphId) === 'approve') { approveIds.push(r.rphId); continue; }
+        const ta = el.querySelector(`.wk-card[data-id="${r.rphId}"] .wk-note textarea`);
+        const note = ta.value.trim();
+        if ((note + general).length < 5) { ta.closest('.field').classList.add('invalid'); ta.focus(); return UI.toast('Sila nyatakan catatan pembetulan (min. 5 aksara) bagi RPH yang dipulangkan.', 'warning'); }
+        returnItems.push({ rphId: r.rphId, comments: note });
+      }
+      if (!(await UI.confirm({ title: 'Hantar keputusan semakan', message: `${w.teacherName}, ${weekLabel(w)}: ${approveIds.length} RPH diluluskan, ${returnItems.length} RPH dipulangkan untuk pembetulan. Teruskan?`, confirmText: 'Hantar keputusan' }))) return;
+      try {
+        const res = await App.api('review.decideWeek', { approveIds, returnItems, comments: general, useSignature: el.querySelector('#usesig').checked });
+        UI.toast(`${res.approved.length} diluluskan, ${res.returned.length} dipulangkan.${res.failed.length ? ' ' + res.failed.length + ' gagal: ' + res.failed[0].reason : ''}`, res.failed.length ? 'warning' : 'success', 7000);
+        App.refreshUnread(); App.route();
+      } catch (err) { UI.toast(err.message, 'error'); }
+    });
   }
 });
 

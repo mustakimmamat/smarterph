@@ -138,18 +138,30 @@ async function visit(page, errors, route, label) {
     await page.evaluate(() => { location.hash = '#/review'; });
     await waitIdle(page);
     const qrow = await page.$('#view tbody tr.clickable');
-    if (!qrow) fail('review queue has items', 'empty queue');
+    if (!qrow) fail('weekly review queue has items', 'empty queue');
     else {
       await qrow.click(); await waitIdle(page);
-      await page.screenshot({ path: path.join(SHOTS, 'review-detail-desktop.png') });
-      const ap = await page.$('#approve');
-      if (!ap) fail('approve button', 'not found');
+      const hash = await page.evaluate(() => location.hash);
+      /^#\/review-week\/[^/]+\/\d{4}-\d{2}-\d{2}$/.test(hash) ? ok('queue row opens the teacher week (' + hash + ')') : fail('week page', hash);
+      await page.screenshot({ path: path.join(SHOTS, 'review-week-desktop.png') });
+      const cards = await page.$$('.wk-card .wk-dec');
+      const sub = await page.$('#submit');
+      if (!cards.length || !sub) fail('week decision controls', `cards=${cards.length} submit=${!!sub}`);
       else {
+        ok(`week page lists ${cards.length} reviewable RPH`);
+        if (cards.length > 1) {
+          await page.click('.wk-card .wk-dec input[value=return]');
+          await page.fill('.wk-card .wk-note textarea', 'Sila perincikan objektif.');
+        }
         await page.fill('#cm', 'Baik. Teruskan.');
-        await ap.click(); await page.click('.modal [data-ok]');
-        await page.waitForTimeout(1000); await waitIdle(page);
-        errors.length ? fail('approve', errors.join(' | ')) : ok('RPH approved');
+        await sub.click(); await page.click('.modal [data-ok]');
+        await page.waitForTimeout(1200); await waitIdle(page);
+        const left = (await page.$$('.wk-card .wk-dec')).length;
+        errors.length ? fail('week decision', errors.join(' | ')) : left === 0 ? ok('week decided in one action') : fail('week decision', left + ' still pending');
       }
+      await page.evaluate(() => { location.hash = '#/review'; }); await waitIdle(page);
+      await page.click('#mode [data-mode=list]'); await waitIdle(page);
+      (await page.$('#view tbody tr')) ? ok('individual list view still available') : fail('list view', 'no rows');
     }
 
     /* ---------- Apps Script iframe: navigation must stay inside the sandboxed frame ---------- */
