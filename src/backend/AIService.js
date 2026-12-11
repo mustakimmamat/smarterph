@@ -10,6 +10,58 @@
 var AI = (function () {
   var ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/models/';
   var RETRY_CODES = [429, 500, 502, 503, 504];
+  /** Google-maintained alias that always points to the current Flash model (never retired). */
+  var DEFAULT_MODEL = 'gemini-flash-latest';
+  /** Thinking models count reasoning tokens against maxOutputTokens: keep a safe floor. */
+  var MIN_OUTPUT_TOKENS = { json: 8192, text: 4096 };
+
+  /** Cleans a pasted key: trims spaces, newlines and surrounding quotes. */
+  function cleanKey(k) { return String(k || '').replace(/[\s\u200B-\u200D\uFEFF]+/g, '').replace(/^["'`]+|["'`]+$/g, ''); }
+
+  /**
+   * Turns a Gemini HTTP error into a clear Malay message. Google's own message is appended so the
+   * administrator can see the real cause (it never contains the key).
+   */
+  function explain(code, detail, model, showDetail) {
+    var d = String(detail || '');
+    var msg;
+    if (code === 0 && /permission|not allowed|dibenarkan|UrlFetch/i.test(d)) msg = 'Apps Script tidak dibenarkan menghubungi Gemini. Minta pentadbir Google Workspace membenarkan sambungan luar (UrlFetch) ke generativelanguage.googleapis.com.';
+    else if (code === 0) msg = 'Perkhidmatan AI tidak dapat dihubungi (rangkaian).';
+    else if (/API key not valid|API_KEY_INVALID|invalid api key/i.test(d)) msg = 'Kunci API Gemini tidak sah. Salin semula kunci dari Google AI Studio (aistudio.google.com/apikey) dan simpan dalam Konfigurasi AI.';
+    else if (/expired/i.test(d)) msg = 'Kunci API Gemini telah tamat tempoh. Cipta kunci baharu di Google AI Studio.';
+    else if (/has not been used|is disabled|SERVICE_DISABLED|not been enabled/i.test(d)) msg = 'Generative Language API belum diaktifkan untuk projek kunci ini. Cipta kunci melalui Google AI Studio atau aktifkan API dalam Google Cloud Console.';
+    else if (/API_KEY_SERVICE_BLOCKED|blocked|referer|IP address/i.test(d)) msg = 'Kunci API ini disekat oleh sekatan kunci (API/HTTP referrer/IP). Dalam Google Cloud Console, benarkan "Generative Language API" dan buang sekatan referrer/IP (Apps Script memanggil dari pelayan Google).';
+    else if (/location is not supported|FAILED_PRECONDITION/i.test(d)) msg = 'Gemini API tidak tersedia untuk lokasi/akaun ini. Semak akaun Google AI Studio.';
+    else if (code === 404 || /not found|no longer available|is not supported for generateContent/i.test(d)) msg = 'Model AI "' + model + '" tidak tersedia (mungkin telah ditamatkan oleh Google). Tekan "Senarai model" dalam Konfigurasi AI dan pilih model lain, atau guna ' + DEFAULT_MODEL + '.';
+    else if (code === 429 && /quota|billing|RESOURCE_EXHAUSTED/i.test(d)) msg = 'Kuota Gemini API untuk kunci ini telah habis (had percuma harian/minit). Cuba lagi kemudian atau semak pelan bil di Google AI Studio.';
+    else if (code === 429) msg = 'Perkhidmatan AI sibuk atau had kuota API dicapai. Cuba sebentar lagi.';
+    else if (code === 400 || code === 403) msg = 'Permintaan AI ditolak oleh Google.';
+    else if (code === 401) msg = 'Pengesahan kunci API gagal.';
+    else msg = 'Perkhidmatan AI tidak dapat dihubungi. Sila cuba lagi.';
+    // Google's raw text is shown only to administrators (it never contains the key).
+    if (!showDetail) return msg + (code === 429 || code === 0 ? '' : ' Maklumkan kepada pentadbir sistem.');
+    return msg + (d ? ' [Google: ' + d.slice(0, 240) + ']' : '');
+  }
+
+  function fetchModel(model, payload) {
+    var res = null, code = 0, lastErr = '', attempts = 0;
+    while (attempts < 3) {
+      attempts++;
+      try {
+        res = UrlFetchApp.fetch(ENDPOINT + encodeURIComponent(model) + ':generateContent', {
+          method: 'post', contentType: 'application/json', payload: JSON.stringify(payload),
+          headers: { 'x-goog-api-key': key() }, muteHttpExceptions: true
+        });
+        code = res.getResponseCode();
+      } catch (e) { code = 0; lastErr = e.message; }
+      if (code === 200) break;
+      if (code && RETRY_CODES.indexOf(code) === -1) break;
+      if (attempts < 3) Utilities.sleep(1000 * Math.pow(2, attempts - 1));
+    }
+    var detail = lastErr;
+    if (code !== 200 && res) { try { detail = JSON.parse(res.getContentText()).error.message || detail; } catch (e) { detail = detail || String(res.getContentText()).slice(0, 240); } }
+    return { res: res, code: code, detail: detail, attempts: attempts };
+  }
 
   function key() { return PropertiesService.getScriptProperties().getProperty(PROP.GEMINI_API_KEY); }
 
@@ -44,57 +96,51 @@ var AI = (function () {
    */
   function call(o, ctx) {
     ensureAvailable(o.feature, ctx);
-    var model = Utils.clean(Settings.get('ai.model'), 60) || 'gemini-2.5-flash';
+    var model = Utils.clean(Settings.get('ai.model'), 60) || DEFAULT_MODEL;
+    var floor = o.json ? MIN_OUTPUT_TOKENS.json : MIN_OUTPUT_TOKENS.text;
     var payload = {
       systemInstruction: { parts: [{ text: (o.system || Settings.get('ai.systemPrompt') || '') }] },
       contents: [{ role: 'user', parts: o.parts }],
       generationConfig: {
         temperature: o.temperature !== undefined ? o.temperature : (Number(Settings.get('ai.temperature')) || 0.6),
-        maxOutputTokens: o.maxTokens || Number(Settings.get('ai.maxOutputTokens')) || 4096,
+        maxOutputTokens: Math.max(o.maxTokens || Number(Settings.get('ai.maxOutputTokens')) || 0, floor),
         responseMimeType: o.json ? 'application/json' : 'text/plain'
       }
     };
     var started = Date.now();
-    var attempts = 0, lastErr = '', res = null, code = 0;
-    while (attempts < 3) {
-      attempts++;
-      try {
-        res = UrlFetchApp.fetch(ENDPOINT + encodeURIComponent(model) + ':generateContent', {
-          method: 'post', contentType: 'application/json', payload: JSON.stringify(payload),
-          headers: { 'x-goog-api-key': key() }, muteHttpExceptions: true
-        });
-        code = res.getResponseCode();
-      } catch (e) { code = 0; lastErr = 'Rangkaian: ' + e.message; }
-      if (code === 200) break;
-      if (code && RETRY_CODES.indexOf(code) === -1) break;
-      if (attempts < 3) Utilities.sleep(1000 * Math.pow(2, attempts - 1));
+    var r = fetchModel(model, payload);
+    var attempts = r.attempts, fallbackFrom = null;
+    // Configured model retired or unknown → fall back once to the always-current alias.
+    if ((r.code === 404 || (r.code === 400 && /not found|not supported for generateContent|no longer available/i.test(r.detail))) && model !== DEFAULT_MODEL) {
+      log(ctx, o.feature, model, 'ERROR', {}, Date.now() - started, attempts, 'HTTP ' + r.code + ' ' + r.detail + ' → fallback ' + DEFAULT_MODEL);
+      fallbackFrom = model; model = DEFAULT_MODEL;
+      r = fetchModel(model, payload); attempts += r.attempts;
     }
+    var res = r.res, code = r.code;
     var latency = Date.now() - started;
     if (code !== 200) {
-      var detail = '';
-      try { detail = JSON.parse(res.getContentText()).error.message; } catch (e) { detail = lastErr; }
-      log(ctx, o.feature, model, 'ERROR', {}, latency, attempts, 'HTTP ' + code + ' ' + detail);
-      var msg = code === 429 ? 'Perkhidmatan AI sibuk atau had kuota API dicapai. Cuba sebentar lagi.'
-        : code === 400 || code === 403 ? 'Permintaan AI ditolak (semak kunci API / model dalam Konfigurasi AI).'
-        : code === 404 ? 'Model AI "' + model + '" tidak dijumpai. Semak Konfigurasi AI.'
-        : 'Perkhidmatan AI tidak dapat dihubungi. Sila cuba lagi.';
-      throw new AppError(msg, 'AI_API_ERROR', { httpCode: code });
+      log(ctx, o.feature, model, 'ERROR', {}, latency, attempts, 'HTTP ' + code + ' ' + r.detail);
+      var admin = o.showDetail || (ctx && Auth.can(ctx, 'admin.ai'));
+      throw new AppError(explain(code, r.detail, model, admin), 'AI_API_ERROR', { httpCode: code });
     }
     var body = JSON.parse(res.getContentText());
     var cand = body.candidates && body.candidates[0];
     var usage = body.usageMetadata || {};
-    if (!cand || !cand.content || !cand.content.parts) {
+    var textParts = cand && cand.content && cand.content.parts ? cand.content.parts.filter(function (p) { return p.text && !p.thought; }) : [];
+    if (!textParts.length) {
       var reason = (cand && cand.finishReason) || (body.promptFeedback && body.promptFeedback.blockReason) || 'EMPTY';
       log(ctx, o.feature, model, 'INVALID', usage, latency, attempts, 'No content: ' + reason);
-      throw new AppError(reason === 'SAFETY' ? 'Respons AI disekat oleh penapis keselamatan. Ubah suai input.' : 'AI tidak memberikan respons. Sila cuba lagi.', 'AI_EMPTY');
+      throw new AppError(reason === 'SAFETY' || reason === 'PROHIBITED_CONTENT' ? 'Respons AI disekat oleh penapis keselamatan. Ubah suai input.'
+        : reason === 'MAX_TOKENS' ? 'AI kehabisan had token sebelum menjawab. Naikkan "Had token output" dalam Konfigurasi AI (cth. 8192 atau lebih).'
+        : 'AI tidak memberikan respons (' + reason + '). Sila cuba lagi.', reason === 'MAX_TOKENS' ? 'AI_TRUNCATED' : 'AI_EMPTY');
     }
-    var text = cand.content.parts.map(function (p) { return p.text || ''; }).join('');
+    var text = textParts.map(function (p) { return p.text; }).join('');
     if (cand.finishReason === 'MAX_TOKENS' && o.json) {
       log(ctx, o.feature, model, 'INVALID', usage, latency, attempts, 'MAX_TOKENS');
       throw new AppError('Respons AI terpotong (had token). Ringkaskan input atau naikkan had token.', 'AI_TRUNCATED');
     }
     log(ctx, o.feature, model, 'SUCCESS', usage, latency, attempts, '');
-    return { text: text, usage: { prompt: usage.promptTokenCount || 0, output: usage.candidatesTokenCount || 0, total: usage.totalTokenCount || 0 }, model: model };
+    return { text: text, usage: { prompt: usage.promptTokenCount || 0, output: usage.candidatesTokenCount || 0, total: usage.totalTokenCount || 0 }, model: model, fallbackFrom: fallbackFrom };
   }
 
   /** Extracts and parses JSON from model text (tolerates ``` fences / surrounding prose). */
@@ -291,15 +337,15 @@ var AI = (function () {
 
     config: function () {
       var k = key();
-      return { configured: !!k, keyHint: k ? '••••' + k.slice(-4) : '', enabled: !!Settings.get('ai.enabled'), model: Settings.get('ai.model'),
+      return { configured: !!k, keyHint: k ? '••••' + k.slice(-4) : '', enabled: !!Settings.get('ai.enabled'), model: Settings.get('ai.model'), defaultModel: DEFAULT_MODEL,
         temperature: Settings.get('ai.temperature'), maxOutputTokens: Settings.get('ai.maxOutputTokens'), dailyLimitPerUser: Settings.get('ai.dailyLimitPerUser'),
         features: features(), systemPrompt: Settings.get('ai.systemPrompt') };
     },
 
     saveConfig: function (p, ctx) {
       if (p.apiKey) {
-        var k = String(p.apiKey).trim();
-        if (!/^[A-Za-z0-9_\-]{20,200}$/.test(k)) throw new AppError('Format kunci API tidak sah.', 'VALIDATION');
+        var k = cleanKey(p.apiKey);
+        if (!/^[A-Za-z0-9_.\-]{20,300}$/.test(k)) throw new AppError('Format kunci API tidak sah. Salin hanya kunci (cth. bermula "AIza…") dari Google AI Studio, tanpa ruang atau teks lain.', 'VALIDATION');
         PropertiesService.getScriptProperties().setProperty(PROP.GEMINI_API_KEY, k);
         Audit.log(ctx, 'AI_KEY_UPDATE', 'SCRIPT_PROPERTIES', 'GEMINI_API_KEY', { keyHint: '••••' + k.slice(-4) });
       }
@@ -317,9 +363,31 @@ var AI = (function () {
     },
 
     testConnection: function (p, ctx) {
-      var r = call({ feature: null, parts: [{ text: 'Balas dengan JSON {"ok": true, "mesej": "Sambungan berjaya"}' }], json: true, maxTokens: 100 }, null);
+      var r = call({ feature: null, parts: [{ text: 'Balas dengan JSON {"ok": true, "mesej": "Sambungan berjaya"}' }], json: true, maxTokens: 2048, temperature: 0, showDetail: true }, null);
       var o = parseJson(r.text);
-      return { ok: o.ok === true, message: o.mesej || 'OK', model: r.model, usage: r.usage };
+      return { ok: o.ok === true, message: o.mesej || 'OK', model: r.model, fallbackFrom: r.fallbackFrom, usage: r.usage };
+    },
+
+    /** Models this key may use for generateContent (from Google's ListModels). */
+    listModels: function () {
+      if (!key()) throw new AppError('Simpan kunci API dahulu.', 'AI_NOT_CONFIGURED');
+      var res, code = 0, detail = '';
+      try {
+        res = UrlFetchApp.fetch(ENDPOINT.replace(/\/$/, '') + '?pageSize=1000', { method: 'get', headers: { 'x-goog-api-key': key() }, muteHttpExceptions: true });
+        code = res.getResponseCode();
+      } catch (e) { detail = e.message; }
+      if (code !== 200) {
+        if (res) { try { detail = JSON.parse(res.getContentText()).error.message; } catch (e) { detail = String(res.getContentText()).slice(0, 240); } }
+        throw new AppError(explain(code, detail, '', true), 'AI_API_ERROR', { httpCode: code });
+      }
+      var models = (JSON.parse(res.getContentText()).models || []).filter(function (m) {
+        return (m.supportedGenerationMethods || []).indexOf('generateContent') > -1 && /gemini/i.test(m.name) && !/embedding|aqa|imagen|tts|image|audio|live|robotics|computer-use/i.test(m.name);
+      }).map(function (m) {
+        var id = String(m.name).replace(/^models\//, '');
+        return { id: id, name: m.displayName || id, description: Utils.clean(m.description || '', 200), outputTokenLimit: m.outputTokenLimit || null, preview: /preview|exp/i.test(id), alias: /latest/i.test(id) };
+      });
+      models.sort(function (a, b) { return (b.alias - a.alias) || (a.preview - b.preview) || (b.id < a.id ? -1 : 1); });
+      return { models: models, defaultModel: DEFAULT_MODEL };
     },
 
     logs: function (p) {

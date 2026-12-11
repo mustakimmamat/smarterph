@@ -114,6 +114,7 @@ function getRoutes_() {
   'ai.config': { perm: 'admin.ai', handler: function (p, ctx) { return AI.config(p, ctx); } },
   'ai.saveConfig': { perm: 'admin.ai', handler: function (p, ctx) { return AI.saveConfig(p, ctx); } },
   'ai.test': { perm: 'admin.ai', handler: function (p, ctx) { return AI.testConnection(p, ctx); } },
+  'ai.models': { perm: 'admin.ai', handler: function (p, ctx) { return AI.listModels(p, ctx); } },
   'ai.logs': { perm: 'admin.ai', handler: function (p, ctx) { return AI.logs(p, ctx); } },
 
   /* ---- administration ---- */

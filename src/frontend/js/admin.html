@@ -252,12 +252,17 @@ App.register('ai-config', {
           <div class="field"><label>Status AI</label><select class="select" id="enabled"><option value="true">Aktif</option><option value="false" ${!c.enabled ? raw('selected') : ''}>Dinyahaktifkan</option></select></div>
           <div class="field"><label>Ciri aktif</label>${Object.keys(FL).map((k) => html`<label class="check"><input type="checkbox" class="ft" value="${k}" ${c.features[k] !== false ? raw('checked') : ''}> ${FL[k]}</label>`)}</div></div></div>
         <div class="card"><div class="card-head"><h2>Parameter Model</h2></div><div class="card-body stack">
-          <div class="field"><label>Model</label><input class="input" id="model" value="${c.model}" list="models"><datalist id="models"><option value="gemini-2.5-flash"><option value="gemini-2.5-pro"><option value="gemini-2.5-flash-lite"></datalist></div>
+          <div class="field"><label>Model</label><div class="row" style="display:flex;gap:8px"><input class="input" id="model" value="${c.model}" list="models" style="flex:1"><button class="btn btn-sm" id="listm" ${!c.configured ? raw('disabled') : ''}>${UI.icon('list')} Senarai model</button></div>
+            <datalist id="models"><option value="gemini-flash-latest"><option value="gemini-flash-lite-latest"><option value="gemini-pro-latest"></datalist>
+            <span class="hint">Disyorkan: <span class="code">${c.defaultModel || 'gemini-flash-latest'}</span> (alias Google yang sentiasa menunjuk ke model Flash terkini). Jika model dipilih ditamatkan, sistem beralih ke alias ini secara automatik.</span>
+            ${/^gemini-(1\.|2\.0|2\.5)/.test(c.model || '') ? html`<div class="alert alert-warning" style="margin-top:6px"><div>Model <b>${c.model}</b> ialah model lama yang telah/akan ditamatkan oleh Google. Tukar kepada <b>${c.defaultModel || 'gemini-flash-latest'}</b> dan tekan Simpan.</div></div>` : ''}
+            <div id="mlist"></div></div>
           <div class="form-grid"><div class="field"><label>Temperature (0–1)</label><input type="number" step="0.1" min="0" max="1" class="input" id="temp" value="${c.temperature}"></div>
           <div class="field"><label>Had token output</label><input type="number" min="256" max="32768" class="input" id="maxtok" value="${c.maxOutputTokens}"></div>
           <div class="field"><label>Had permintaan / pengguna / hari</label><input type="number" min="0" max="1000" class="input" id="limit" value="${c.dailyLimitPerUser}"></div></div>
           <div class="field"><label>Arahan sistem</label><textarea class="textarea" id="sys" rows="5" maxlength="3000">${c.systemPrompt}</textarea></div></div></div>
       </div>
+      <div id="testres" style="margin-top:16px"></div>
       <div class="card" style="margin-top:16px"><div class="card-head"><h2>Log Penggunaan AI (200 terkini)</h2></div><div id="logs"></div></div>`;
     UI.table(el.querySelector('#logs'), { rows: logs.rows, search: true, pageSize: 15, empty: UI.empty('Tiada log', '', 'bot'), columns: [
       { key: 'createdAt', label: 'Masa', render: (l) => D.showDT(l.createdAt) }, { key: 'userName', label: 'Pengguna' }, { key: 'feature', label: 'Ciri', render: (l) => FL[l.feature] || l.feature || 'Ujian' },
@@ -275,8 +280,24 @@ App.register('ai-config', {
     });
     const rm = el.querySelector('#rmkey');
     if (rm) rm.onclick = async () => { if (!(await UI.confirm({ title: 'Buang kunci API', message: 'Semua ciri AI akan berhenti berfungsi sehingga kunci baharu disimpan.', confirmText: 'Buang', danger: true }))) return; try { await App.api('ai.saveConfig', { removeKey: true }); AIUI.status = null; UI.toast('Kunci dibuang.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); } };
+    const showRes = (cls, title, text) => { el.querySelector('#testres').innerHTML = html`<div class="alert ${cls}" style="flex-direction:column;gap:4px"><b>${title}</b><div style="white-space:pre-wrap;word-break:break-word">${text}</div></div>`; };
     el.querySelector('#test').onclick = (e) => UI.busy(e.currentTarget, async () => {
-      try { const r = await App.api('ai.test', {}, { noRetry: true }); UI.toast(r.ok ? `Sambungan berjaya (${r.model}).` : 'Respons tidak dijangka: ' + r.message, r.ok ? 'success' : 'warning', 6000); } catch (err) { UI.toast(err.message, 'error', 8000); }
+      try {
+        const r = await App.api('ai.test', {}, { noRetry: true });
+        const fb = r.fallbackFrom ? `\nModel "${r.fallbackFrom}" tidak tersedia, jadi alias ${r.model} digunakan. Tukar medan Model kepada ${r.model} dan tekan Simpan.` : '';
+        if (r.ok) { showRes(r.fallbackFrom ? 'alert-warning' : 'alert-success', 'Sambungan berjaya', `Model: ${r.model}. Token digunakan: ${(r.usage && r.usage.total) || 0}.${fb}`); UI.toast('Sambungan berjaya.', 'success'); }
+        else showRes('alert-warning', 'Respons tidak dijangka', r.message + fb);
+      } catch (err) { showRes('alert-danger', 'Uji sambungan gagal', err.message); UI.toast('Uji sambungan gagal — lihat butiran di bawah.', 'error', 6000); }
+    });
+    const lm = el.querySelector('#listm');
+    if (lm) lm.onclick = (e) => UI.busy(e.currentTarget, async () => {
+      try {
+        const r = await App.api('ai.models', {}, { noRetry: true });
+        const box = el.querySelector('#mlist');
+        if (!r.models.length) { box.innerHTML = html`<div class="alert alert-warning" style="margin-top:6px"><div>Tiada model Gemini tersedia untuk kunci ini.</div></div>`; return; }
+        box.innerHTML = html`<div class="small muted" style="margin-top:6px">Model yang boleh digunakan oleh kunci ini (klik untuk pilih):</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;max-height:160px;overflow:auto">${r.models.map((m) => html`<button type="button" class="btn btn-sm pick-m" data-id="${m.id}" title="${m.description}">${m.id}${m.preview ? ' (pratonton)' : ''}</button>`)}</div>`;
+        box.querySelectorAll('.pick-m').forEach((b) => b.onclick = () => { el.querySelector('#model').value = b.dataset.id; UI.toast('Model dipilih: ' + b.dataset.id + '. Tekan Simpan, kemudian Uji Sambungan.', 'info'); });
+      } catch (err) { showRes('alert-danger', 'Gagal mendapatkan senarai model', err.message); }
     });
   }
 });

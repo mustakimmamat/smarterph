@@ -37,7 +37,7 @@ You can view them in **Apps Script editor → Project Settings → Script Proper
 
 | Integration | Default | How to enable | Verify |
 |---|---|---|---|
-| **Gemini AI** | On, but inactive until a key exists | Add the key in *Konfigurasi AI*. Choose the model (default `gemini-2.5-flash`), temperature, maximum output tokens, per-user daily limit, per-feature toggles and system prompt. | Press **Uji Sambungan**. Usage and errors appear in *Log Penggunaan AI*. |
+| **Gemini AI** | On, but inactive until a key exists | Add the key in *Konfigurasi AI*. Choose the model (default `gemini-flash-latest`, Google's alias that always points at the current Flash model; press **Senarai model** to see every model your key can use), temperature, maximum output tokens, per-user daily limit, per-feature toggles and system prompt. | Press **Uji Sambungan**. Usage and errors appear in *Log Penggunaan AI*. |
 | **E-mail notifications** (MailApp) | Off | *Konfigurasi Sistem → Notifikasi → Hantar e-mel notifikasi = Ya* | Return an RPH for revision and check the teacher's inbox. MailApp has a daily quota (Workspace: about 1,500/day), and the system stops sending when fewer than 5 remain. |
 | **Daily RPH reminder** | Setting on, trigger not installed | Set *Jam peringatan harian*, then *Konfigurasi Sistem → Pasang tugasan*. | The trigger list shows `dailyReminderJob`. |
 | **Weekly backup** | Off | *Sandaran automatik mingguan = Ya*, then *Pasang tugasan*. The job runs Sunday at 02:00 and keeps the newest `backup.retain` copies. | The trigger list shows `weeklyBackupJob`. |
@@ -86,9 +86,9 @@ These are implemented in `Scope.teacherIds`.
 | `rph.autoSaveSeconds` | `30` | number | Selang auto-simpan (saat) |
 | `rph.allowSubmitFutureDays` | `14` | number | Had hari hadapan RPH boleh dihantar |
 | `ai.enabled` | `true` | boolean | Aktifkan ciri AI |
-| `ai.model` | `gemini-2.5-flash` | string | Model Gemini |
+| `ai.model` | `gemini-flash-latest` | string | Model Gemini |
 | `ai.temperature` | `0.6` | number | Temperature |
-| `ai.maxOutputTokens` | `4096` | number | Had token output |
+| `ai.maxOutputTokens` | `8192` | number | Had token output |
 | `ai.dailyLimitPerUser` | `60` | number | Had permintaan AI sehari bagi setiap pengguna |
 | `ai.features` | `{"rph":true,"reflection":true,"quality":true,"chat":true,…` | json | Ciri AI aktif |
 | `ai.systemPrompt` | `Anda ialah pembantu pedagogi untuk guru sekolah menengah …` | string | Arahan sistem AI |
@@ -161,3 +161,20 @@ These are implemented in `Scope.teacherIds`.
 | `KETUA_PANITIA` | Ketua Panitia | MANAGEMENT |
 | `REVIEWER` | Penyemak | MANAGEMENT |
 | `TEACHER` | Guru | TEACHER |
+
+## Troubleshooting Gemini (Konfigurasi AI → Uji Sambungan)
+
+When a test fails, the box under the settings shows a Malay explanation followed by Google's own message in `[Google: …]`. Only administrators see the Google text; teachers see the explanation only.
+
+| Message | Cause | Fix |
+|---|---|---|
+| *Format kunci API tidak sah* | Something other than the key was pasted. | Copy only the key (it starts with `AIza…`) from https://aistudio.google.com/apikey. Surrounding spaces and quotes are removed automatically. |
+| *Kunci API Gemini tidak sah* | The key is wrong, was deleted, or belongs to another service. | Create a new key in Google AI Studio and save it. |
+| *Generative Language API belum diaktifkan* | The key comes from a Cloud project where the API is off. | Create the key in Google AI Studio, or enable "Generative Language API" in that project. |
+| *Kunci API ini disekat oleh sekatan kunci* | The key is restricted to certain websites, IP addresses or APIs. | In Cloud Console → Credentials, set Application restrictions to **None** and allow the Generative Language API. Apps Script calls from Google's servers, not from the school's website. |
+| *Model AI "…" tidak tersedia* | The model was retired (for example `gemini-2.5-flash`, shut down December 2026). | The system already retries automatically with `gemini-flash-latest`. Set the Model field to `gemini-flash-latest` (or pick one from **Senarai model**) and press **Simpan**. |
+| *Kuota Gemini API … habis* | The free-tier limit per minute or per day was reached. | Wait, or enable billing in AI Studio. |
+| *AI kehabisan had token* | The model's "thinking" used up the whole output budget. | Raise **Had token output** (8192 or more). |
+| *Apps Script tidak dibenarkan menghubungi Gemini* | The Workspace admin blocks outside connections (UrlFetch). | Ask the Google Workspace admin to allow `generativelanguage.googleapis.com`. |
+
+For more detail, open Apps Script → **Executions**, and the *Log Penggunaan AI* table (failed calls record Google's message there).

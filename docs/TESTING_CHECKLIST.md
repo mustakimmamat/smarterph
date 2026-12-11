@@ -10,7 +10,7 @@ Record the result (✅ / ❌ + note), the tester and the date for every Part B a
 
 ## Part A – Automated tests (run before every deployment)
 
-### A1. Backend tests: `npm test` (152 tests, all passing at the time of writing)
+### A1. Backend tests: `npm test` (155 tests, all passing at the time of writing)
 
 These run the **real** `src/*.js` code inside a Google Apps Script emulator (`tests/gas-mocks.js`), which provides in-memory Sheets, Drive, Properties, Cache, Lock, UrlFetch (Gemini mocked), Utilities and Session. Files are loaded in reverse order to prove the code does not depend on load order.
 

@@ -20,7 +20,7 @@ suite('Phase 4 · AI configuration & security', () => {
   test('only admin can configure; key validated and never returned', () => {
     errRes(call('ai.saveConfig', { apiKey: 'AIzaSyD-EXAMPLE-KEY-1234567890' }, tokens.guru1), 'FORBIDDEN');
     errRes(call('ai.saveConfig', { apiKey: 'bad key!' }, tokens.admin), 'VALIDATION');
-    const c = okRes(call('ai.saveConfig', { apiKey: 'AIzaSyD-EXAMPLE-KEY-1234567890', model: 'gemini-2.5-flash' }, tokens.admin));
+    const c = okRes(call('ai.saveConfig', { apiKey: 'AIzaSyD-EXAMPLE-KEY-1234567890', model: 'gemini-flash-latest' }, tokens.admin));
     ok(c.configured); eq(c.keyHint, '••••7890');
     ok(!JSON.stringify(c).includes('AIzaSyD-EXAMPLE'), 'key not exposed');
     ok(!JSON.stringify(okRes(call('auth.session', {}, tokens.guru1))).includes('AIzaSyD'), 'key not in session payload');
@@ -85,7 +85,39 @@ suite('Phase 4 · AI RPH generator', () => {
     let n = 0;
     nextResponse = () => { n++; return { code: 400, body: { error: { message: 'API key not valid' } } }; };
     const e = errRes(call('ai.generateRph', { subject: 'Fizik', topic: 'Gerakan' }, tokens.guru1), 'AI_API_ERROR');
-    eq(n, 1); ok(!e.message.includes('API key not valid'), 'raw provider error not leaked');
+    eq(n, 1); ok(!e.message.includes('API key not valid'), 'raw provider error not shown to teachers');
+    ok(e.message.includes('Kunci API Gemini tidak sah'), 'clear explanation for invalid key');
+  });
+  test('admin sees Google detail; retired model falls back to alias', () => {
+    okRes(call('ai.saveConfig', { model: 'gemini-2.5-flash' }, tokens.admin));
+    const urls = [];
+    nextResponse = (url) => { urls.push(url); return url.includes('gemini-2.5-flash') ? { code: 404, body: { error: { message: 'models/gemini-2.5-flash is no longer available' } } } : gemini({ ok: true, mesej: 'Sambungan berjaya' }); };
+    const r = okRes(call('ai.test', {}, tokens.admin));
+    ok(r.ok); eq(r.model, 'gemini-flash-latest'); eq(r.fallbackFrom, 'gemini-2.5-flash'); eq(urls.length, 2);
+    ok(urls[1].includes('/models/gemini-flash-latest:generateContent'));
+    nextResponse = () => ({ code: 400, body: { error: { message: 'API key not valid. Please pass a valid API key.' } } });
+    const e = errRes(call('ai.test', {}, tokens.admin), 'AI_API_ERROR');
+    ok(e.message.includes('[Google: API key not valid'), 'admin sees provider detail');
+    ok(!e.message.includes('AIza'), 'key never in message');
+    okRes(call('ai.saveConfig', { model: 'gemini-flash-latest' }, tokens.admin));
+  });
+  test('thinking-only response (MAX_TOKENS, no text) explained; token floor applied', () => {
+    nextResponse = { code: 200, body: { candidates: [{ content: { role: 'model' }, finishReason: 'MAX_TOKENS' }], usageMetadata: { totalTokenCount: 100 } } };
+    const e = errRes(call('ai.test', {}, tokens.admin), 'AI_TRUNCATED');
+    ok(e.message.includes('Had token output'));
+    const cfg = JSON.parse(state.fetchLog[state.fetchLog.length - 1].params.payload).generationConfig;
+    ok(cfg.maxOutputTokens >= 8192, 'json calls get >= 8192 tokens');
+    ok(!cfg.thinkingConfig, 'no thinkingConfig sent');
+  });
+  test('pasted key cleaned; list models filtered', () => {
+    okRes(call('ai.saveConfig', { apiKey: '  "AIzaSyD-EXAMPLE-KEY-1234567890"\n' }, tokens.admin));
+    nextResponse = (url, params) => { ok(!url.includes('AIza')); eq(params.headers['x-goog-api-key'], 'AIzaSyD-EXAMPLE-KEY-1234567890'); return { code: 200, body: { models: [
+      { name: 'models/gemini-flash-latest', displayName: 'Gemini Flash Latest', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-embedding-001', supportedGenerationMethods: ['embedContent'] },
+      { name: 'models/gemini-3.5-flash', supportedGenerationMethods: ['generateContent', 'countTokens'] }] } }; };
+    const m = okRes(call('ai.models', {}, tokens.admin));
+    eq(m.models.map((x) => x.id).join(','), 'gemini-flash-latest,gemini-3.5-flash');
+    errRes(call('ai.models', {}, tokens.guru1), 'FORBIDDEN');
   });
   test('network failure handled', () => {
     nextResponse = () => { throw new Error('DNS'); };
