@@ -3,7 +3,7 @@
 
 /* ---------------- notifications ---------------- */
 App.register('notifications', {
-  title: 'Notifikasi',
+  title: 'Notifikasi', keepPortal: true,
   async render(el, { query }) {
     const unreadOnly = query.u === '1';
     const r = await App.api('notifications.list', { limit: 200, unreadOnly });
@@ -25,7 +25,7 @@ App.register('notifications', {
 
 /* ---------------- profile ---------------- */
 App.register('profile', {
-  title: 'Tetapan Profil',
+  title: 'Tetapan Profil', keepPortal: true,
   async render(el) {
     const u = App.state.user;
     el.innerHTML = html`<div class="page-head"><div><h1>Tetapan Profil</h1><p>${u.email}</p></div></div>
@@ -176,4 +176,5 @@ function annDialog(a, roles) {
   const ar = m.el.querySelector('[data-arch]');
   if (ar) ar.onclick = async () => { if (!(await UI.confirm({ title: 'Arkibkan', message: 'Arkibkan pengumuman ini? Ia tidak lagi dipaparkan kepada pengguna.', confirmText: 'Arkibkan', danger: true }))) return; try { await App.api('announcements.remove', { announcementId: a.announcementId }); m.close(); UI.toast('Diarkibkan.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); } };
 }
+//# sourceURL=erph-misc.js
 </script>

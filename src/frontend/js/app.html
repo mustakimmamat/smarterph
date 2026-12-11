@@ -400,7 +400,7 @@ const App = (() => {
     if (view.perm && !can(view.perm)) {
       el.innerHTML = html`${UI.empty('Akses tidak dibenarkan', 'Anda tidak mempunyai kebenaran untuk membuka halaman ini.', 'lock')}`; icons(el); return;
     }
-    const portal = view.portal || portalOf(id);
+    const portal = view.keepPortal ? null : (view.portal || portalOf(id));
     if (portal && portal !== state.portal && portalsAvailable().includes(portal)) { state.portal = portal; renderLayoutChrome(); } else renderNav();
     document.getElementById('page-title').textContent = typeof view.title === 'function' ? view.title(segs) : view.title;
     document.title = (typeof view.title === 'function' ? view.title(segs) : view.title) + ' – SMART eRPH AI';
@@ -468,4 +468,5 @@ const App = (() => {
 
   return { state, api, can, go, route, register, start, enter, icons, chart, master, lookup, setUnread, refreshUnread, renderNav, NAV, beforeLeave: null, get currentView() { return currentView; } };
 })();
+//# sourceURL=erph-app.js
 </script>

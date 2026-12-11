@@ -83,7 +83,7 @@ App.register('review-week', {
   title: 'Semakan RPH Mingguan', perm: ['review.rph', 'rph.own'], portal: 'MANAGEMENT', navAs: 'review',
   async render(el, { params }) {
     const [teacherId, from] = params;
-    if (!teacherId || !/^\d{4}-\d{2}-\d{2}$/.test(from || '')) return App.go('review');
+    if (!teacherId || !from || from.length !== 10) return App.go('review');
     const w = await App.api('review.week', { teacherId, from, start: true });
     const s = w.summary;
     const reviewable = w.rows.filter((r) => r.reviewable);
@@ -98,23 +98,10 @@ App.register('review-week', {
         <button class="btn" id="print" ${w.rows.length ? '' : raw('disabled')}>${UI.icon('printer')} Cetak minggu</button></div></div>
       ${w.isOwn ? html`<div class="alert alert-info" style="margin-bottom:14px">${UI.icon('info')}<div>Ini RPH anda sendiri. Ia perlu disemak oleh penyemak lain.</div></div>` : ''}
       <div class="stats">${stat('calendar-clock', s.expected, 'Slot PdP dijangka', 'navy')}${stat('send', s.submitted, 'Dihantar', 'teal')}${stat('hourglass', s.pendingReview, 'Menunggu semakan', 'blue')}${stat('badge-check', s.approved, 'Diluluskan', 'green')}${stat('rotate-ccw', s.revision, 'Perlu pembetulan', 'amber')}</div>
-      ${w.notSubmitted.length ? html`<div class="alert alert-warning" style="margin-bottom:14px">${UI.icon('alert-triangle')}<div><b>${w.notSubmitted.length} slot belum dihantar:</b> ${w.notSubmitted.map((x) => `${x.day} ${D.show(x.date)} ${x.startTime}`).join(', ')}</div></div>` : ''}
+      ${w.notSubmitted.length ? html`<div class="alert alert-warning" style="margin-bottom:14px">${UI.icon('alert-triangle')}<div><b>${w.notSubmitted.length} slot belum dihantar:</b> ${w.notSubmitted.map((x) => x.day + ' ' + D.show(x.date) + ' ' + x.startTime).join(', ')}</div></div>` : ''}
       ${!w.rows.length ? UI.empty('Tiada RPH pada minggu ini', 'Guru belum menjana atau menghantar RPH bagi minggu ini.', 'calendar-x') : ''}
       <div class="grid grid-main"><div class="stack" id="cards">
-        ${days.map((d) => html`<h3 style="margin:6px 0 0">${D.long(d)}</h3>${w.rows.filter((r) => r.date === d).map((r) => html`
-          <div class="card wk-card" data-id="${r.rphId}"><div class="card-head" style="flex-wrap:wrap;gap:8px">
-            <h2 style="flex:1;min-width:200px">${r.startTime}–${r.endTime} • ${r.subjectName} • ${r.className}<div class="small muted" style="font-weight:400">${r.topic || 'Tiada tajuk'}${r.aiAssisted ? ' • Dibantu AI' : ''}</div></h2>
-            ${UI.status(r.status)}
-            ${decide && r.reviewable ? html`<div class="row wk-dec" style="gap:12px"><label class="check"><input type="radio" name="d-${r.rphId}" value="approve" checked> Lulus</label><label class="check"><input type="radio" name="d-${r.rphId}" value="return"> Pulangkan</label></div>` : ''}
-          </div>
-          ${decide && r.reviewable ? html`<div class="card-body wk-note hidden" style="padding-top:0"><div class="field"><label>Catatan pembetulan untuk RPH ini</label><textarea class="textarea" rows="2" maxlength="1000" placeholder="Apa yang perlu dibetulkan (min. 5 aksara)"></textarea></div></div>` : ''}
-          ${r.missingRequired && r.missingRequired.length ? html`<div class="card-body" style="padding-top:0"><div class="small" style="color:var(--warning)">${UI.icon('alert-triangle')} Medan wajib belum lengkap: ${r.missingRequired.map((k) => RPH_LABELS[k] || k).join(', ')}</div></div>` : ''}
-          <details class="wk-det"><summary class="card-body small" style="cursor:pointer;padding-top:0">Lihat kandungan RPH</summary><div class="card-body">
-            ${RPH_SECTIONS.map((sec) => html`<div class="section-title">${UI.icon(sec.icon)} ${sec.title}</div>${sec.fields.map((f) => readField(f[1], r[f[0]]))}`)}
-            ${r.reflection ? readField('Refleksi', r.reflection) : ''}
-            ${r.reviews.length ? html`<div class="section-title">${UI.icon('history')} Sejarah semakan</div>${reviewTimeline(r.reviews)}` : ''}
-            <p class="small"><a href="#/review/${r.rphId}">Buka RPH ini secara berasingan (analisis AI, ulasan)</a></p>
-          </div></details></div>`)}`)}
+        ${days.map((d) => weekDayHtml(d, w.rows, decide))}
       </div>
       <div class="stack">
         ${decide ? html`<div class="card" style="position:sticky;top:12px"><div class="card-head"><h2>Keputusan Semakan Minggu</h2></div><div class="card-body stack">
@@ -167,6 +154,32 @@ App.register('review-week', {
     });
   }
 });
+
+/** One day of the weekly review: heading + a card per RPH. Kept outside the page template (no deep nesting). */
+function weekDayHtml(d, rows, decide) {
+  const cards = rows.filter((r) => r.date === d).map((r) => weekCardHtml(r, decide));
+  return html`<h3 style="margin:6px 0 0">${D.long(d)}</h3>${cards}`;
+}
+
+function weekCardHtml(r, decide) {
+  const canDecide = decide && r.reviewable;
+  const sections = RPH_SECTIONS.map((sec) => html`<div class="section-title">${UI.icon(sec.icon)} ${sec.title}</div>${sec.fields.map((f) => readField(f[1], r[f[0]]))}`);
+  const missing = (r.missingRequired || []).map((k) => RPH_LABELS[k] || k).join(', ');
+  return html`
+          <div class="card wk-card" data-id="${r.rphId}"><div class="card-head" style="flex-wrap:wrap;gap:8px">
+            <h2 style="flex:1;min-width:200px">${r.startTime}–${r.endTime} • ${r.subjectName} • ${r.className}<div class="small muted" style="font-weight:400">${r.topic || 'Tiada tajuk'}${r.aiAssisted ? ' • Dibantu AI' : ''}</div></h2>
+            ${UI.status(r.status)}
+            ${canDecide ? html`<div class="row wk-dec" style="gap:12px"><label class="check"><input type="radio" name="d-${r.rphId}" value="approve" checked> Lulus</label><label class="check"><input type="radio" name="d-${r.rphId}" value="return"> Pulangkan</label></div>` : ''}
+          </div>
+          ${canDecide ? html`<div class="card-body wk-note hidden" style="padding-top:0"><div class="field"><label>Catatan pembetulan untuk RPH ini</label><textarea class="textarea" rows="2" maxlength="1000" placeholder="Apa yang perlu dibetulkan (min. 5 aksara)"></textarea></div></div>` : ''}
+          ${missing ? html`<div class="card-body" style="padding-top:0"><div class="small" style="color:var(--warning)">${UI.icon('alert-triangle')} Medan wajib belum lengkap: ${missing}</div></div>` : ''}
+          <details class="wk-det"><summary class="card-body small" style="cursor:pointer;padding-top:0">Lihat kandungan RPH</summary><div class="card-body">
+            ${sections}
+            ${r.reflection ? readField('Refleksi', r.reflection) : ''}
+            ${r.reviews.length ? html`<div class="section-title">${UI.icon('history')} Sejarah semakan</div>${reviewTimeline(r.reviews)}` : ''}
+            <p class="small"><a href="#/review/${r.rphId}">Buka RPH ini secara berasingan (analisis AI, ulasan)</a></p>
+          </div></details></div>`;
+}
 
 function readField(label, value) {
   return html`<div class="read-field"><div class="lbl">${label}</div><div class="val ${value ? '' : 'empty'}">${value || 'Tidak diisi'}</div></div>`;
@@ -296,4 +309,5 @@ App.register('approval', {
     });
   }
 });
+//# sourceURL=erph-review.js
 </script>
