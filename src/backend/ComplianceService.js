@@ -19,13 +19,22 @@ var Compliance = {
 
   /** Active sessions grouped by teacherId, annotated with timetable effective dates. */
   sessionsByTeacher_: function (teacherIds) {
-    var tts = Utils.indexBy(DB.all('TIMETABLES'), 'timetableId');
+    var all = DB.all('TIMETABLES');
+    var tts = Utils.indexBy(all, 'timetableId');
+    // A teacher's FIRST timetable also covers the dates before it was entered, so RPH can be
+    // generated for earlier weeks/months (e.g. a teacher who set up the system late).
+    var first = {};
+    all.forEach(function (t) {
+      if (t.status !== 'ACTIVE' && !t.effectiveTo) return;
+      var f = first[t.teacherId];
+      if (!f || String(t.effectiveFrom || '') < String(f.effectiveFrom || '')) first[t.teacherId] = t;
+    });
     var set = teacherIds ? Utils.indexBy(teacherIds.map(function (id) { return { id: id }; }), 'id') : null;
     var out = {};
     DB.all('TIMETABLE_SESSIONS', function (s) { return s.status === 'ACTIVE' && (!set || set[s.teacherId]); }).forEach(function (s) {
       var tt = tts[s.timetableId];
       if (tt && tt.status !== 'ACTIVE' && !tt.effectiveTo) return; // archived without an end date: ignore
-      s.effFrom = tt ? tt.effectiveFrom : '';
+      s.effFrom = tt && first[s.teacherId] !== tt ? tt.effectiveFrom : '';
       s.effTo = tt ? tt.effectiveTo : '';
       (out[s.teacherId] = out[s.teacherId] || []).push(s);
     });

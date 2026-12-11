@@ -32,7 +32,7 @@ A daily lesson plan (Rancangan Pengajaran Harian, RPH) management system for SM 
 | Timetable: manual entry, conflict detection, CSV upload (list and grid layouts) with a verification step | ✅ | |
 | Timetable: Excel upload | 🔌 | Needs the **Drive advanced service (v3)**, already declared in `appsscript.json`. |
 | Timetable: image/PDF extraction (Gemini vision) with human verification | 🔌 | Needs a Gemini API key. Parsing and validation are tested with mocked responses. |
-| Automatic RPH generation that skips holidays and no-PdP days, with no duplicates | ✅ | |
+| Automatic RPH generation that skips holidays and no-PdP days, with no duplicates; any week or month, including past ones (a teacher's first timetable also covers earlier dates) | ✅ | If nothing can be generated, the reason is shown (empty timetable, no school days, timetable not yet in force). |
 | School calendar with 9 categories and an `rphRequired` rule | ✅ | |
 | Google Calendar sync (optional) | 🔌 | Off by default. Needs a calendar ID and calendar scope consent. |
 | Review workflow (DRAFT → SUBMITTED → UNDER_REVIEW → APPROVED / REVISION_REQUIRED), append-only history, stale-version guard, bulk approve | ✅ | |
@@ -106,7 +106,7 @@ npm install
 ```
 
 ```bash
-npm test                 # 169 backend tests (all 7 phases) in the GAS emulator
+npm test                 # 174 backend tests (all 7 phases) in the GAS emulator
 ```
 
 ```bash

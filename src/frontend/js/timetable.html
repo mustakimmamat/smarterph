@@ -95,7 +95,7 @@ const TimetableUI = {
       const s2 = m.el.querySelector('#up-step2'); s2.classList.remove('hidden');
       const warnCount = result.rows.filter((r) => r.warnings.length).length;
       s2.innerHTML = html`<div class="alert ${warnCount ? 'alert-warning' : 'alert-success'}" style="margin-bottom:12px">${UI.icon(warnCount ? 'alert-triangle' : 'check-circle-2')}<div>${result.rows.length} sesi dikesan daripada <b>${result.fileName}</b> (${result.format}). ${warnCount ? warnCount + ' baris perlu dibetulkan.' : 'Sila semak sebelum menyimpan.'} ${result.teacherDetected ? 'Guru dikesan: ' + result.teacherDetected : ''}</div></div>
-        <div class="form-grid" style="margin-bottom:12px"><div class="field"><label>Berkuat kuasa mulai</label><input type="date" class="input" id="eff" value="${D.today()}"></div>
+        <div class="form-grid" style="margin-bottom:12px"><div class="field"><label>Berkuat kuasa mulai</label><input type="date" class="input" id="eff" value="${D.today()}"><span class="hint">Jadual pertama anda juga digunakan untuk tarikh sebelum ini, jadi RPH minggu/bulan lepas masih boleh dijana.</span></div>
         <div class="field"><label>Mod</label><select class="select" id="mode"><option value="replace">Ganti jadual semasa (jadual lama diarkibkan)</option><option value="append">Tambah kepada jadual semasa</option></select></div></div>
         <div class="table-wrap"><table class="tbl"><thead><tr><th></th><th>Hari</th><th>Mula</th><th>Tamat</th><th>Subjek</th><th>Kelas</th><th>Catatan</th></tr></thead><tbody>
         ${result.rows.map((r, i) => html`<tr data-row="${i}"><td><input type="checkbox" class="keep" checked aria-label="Simpan baris"></td>

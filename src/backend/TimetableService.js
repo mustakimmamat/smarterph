@@ -372,7 +372,15 @@ var Scheduler = {
       });
       DB.insertMany('RPH_RECORDS', toCreate);
       result.created = toCreate.length;
+      result.slots = result.created + result.existing;
     });
+    // Explain an empty result so the teacher knows what to fix.
+    if (!result.slots) {
+      var hasSessions = DB.find('TIMETABLE_SESSIONS', function (s) { return s.status === 'ACTIVE' && teacherIds.indexOf(s.teacherId) > -1; });
+      if (!hasSessions) result.reason = 'Jadual waktu anda masih kosong. Isi atau muat naik jadual waktu di menu Jadual Waktu dahulu.';
+      else if (!result.teachingDays) result.reason = 'Tiada hari persekolahan dalam tempoh ini (cuti / hujung minggu / tiada PdP mengikut Takwim).';
+      else result.reason = 'Tiada sesi PdP dalam jadual waktu yang berkuat kuasa bagi tempoh ini. Semak tarikh "berkuat kuasa" jadual waktu anda.';
+    }
     Audit.log(ctx, 'RPH_GENERATE', 'RPH_RECORDS', '', { teachers: teacherIds.length, from: from, to: to, created: result.created });
     return result;
   }

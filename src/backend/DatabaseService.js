@@ -76,8 +76,28 @@ var DB = (function () {
       if (out.length > 49000) out = out.slice(0, 49000) + '…[dipotong]';
       // Prevent formula injection: Sheets would evaluate strings starting with these chars.
       if (/^[=+\-@]/.test(out)) out = "'" + out;
+      // Keep dates, times and number-like text as text even in cells that are not formatted as
+      // plain text (Sheets would turn "07:30" into a 1899 time value and "0123" into 123).
+      else if (type !== 'boolean' && /^[0-9][0-9:\/.\- ]*$/.test(out)) out = "'" + out;
     }
     return out;
+  }
+
+  /**
+   * Makes sure the sheet grid has at least `rows` rows and `cols` columns (a new sheet has 1000 × 26;
+   * writing outside the grid fails). New rows/columns are formatted as plain text.
+   */
+  function ensureGrid(sheet, rows, cols) {
+    var maxR = sheet.getMaxRows(), maxC = sheet.getMaxColumns();
+    if (cols > maxC) {
+      sheet.insertColumnsAfter(maxC, cols - maxC);
+      try { sheet.getRange(1, maxC + 1, sheet.getMaxRows(), cols - maxC).setNumberFormat('@'); } catch (e) { /* cosmetic */ }
+    }
+    if (rows > maxR) {
+      var add = rows - maxR + 500;
+      sheet.insertRowsAfter(maxR, add);
+      try { sheet.getRange(maxR + 1, 1, add, Math.max(cols, maxC)).setNumberFormat('@'); } catch (e) { /* values are also written as text */ }
+    }
   }
 
   /* ---------- loading ---------- */
@@ -225,6 +245,7 @@ var DB = (function () {
         return o;
       });
       var start = Math.max(t.sheet.getLastRow(), 1) + 1;
+      ensureGrid(t.sheet, start + objs.length - 1, t.headers.length);
       t.sheet.getRange(start, 1, objs.length, t.headers.length).setValues(objs.map(function (o) { return toRow(t, o); }));
       objs.forEach(function (o, i) {
         Object.defineProperty(o, '__row', { value: start + i, enumerable: false, writable: true });
@@ -256,6 +277,7 @@ var DB = (function () {
       });
       if (changed.length > 25) {
         var body = t.rows.map(function (r) { return toRow(t, r); });
+        ensureGrid(t.sheet, body.length + 1, t.headers.length);
         if (body.length) t.sheet.getRange(2, 1, body.length, t.headers.length).setValues(body);
         t.rows.forEach(function (r, i) { r.__row = i + 2; });
       } else {
@@ -288,6 +310,7 @@ var DB = (function () {
       var t = load(name);
       var lastRow = t.sheet.getLastRow();
       if (lastRow > 1) t.sheet.getRange(2, 1, lastRow - 1, t.headers.length).clearContent();
+      ensureGrid(t.sheet, objects.length + 1, t.headers.length);
       if (objects.length) t.sheet.getRange(2, 1, objects.length, t.headers.length).setValues(objects.map(function (o) { return toRow(t, o); }));
       delete _tables[name];
       return objects.length;
@@ -306,6 +329,7 @@ var DB = (function () {
         var sheet = ss.getSheetByName(name);
         if (!sheet) {
           sheet = ss.insertSheet(name);
+          ensureGrid(sheet, 1, wanted.length);
           sheet.getRange(1, 1, 1, wanted.length).setValues([wanted]);
           report.created.push(name);
         } else {
@@ -313,6 +337,7 @@ var DB = (function () {
           var existing = lastCol > 0 ? sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(String) : [];
           var missing = wanted.filter(function (w) { return existing.indexOf(w) === -1; });
           if (missing.length) {
+            ensureGrid(sheet, 1, existing.length + missing.length);
             sheet.getRange(1, existing.length + 1, 1, missing.length).setValues([missing]);
             report.columnsAdded[name] = missing;
           } else {

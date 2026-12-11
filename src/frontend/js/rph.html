@@ -16,10 +16,15 @@ App.register('rph', {
     if (params[0]) return RphEditor.render(el, params[0], query);
     if (query.status) rphListState.status = query.status;
     if (query.date) { rphListState.date = query.date; }
+    if (!App.state.user.teacherId) {
+      el.innerHTML = html`<div class="page-head"><div><h1>RPH Saya</h1></div></div><div class="card"><div class="card-body">${UI.empty('Akaun ini belum dipautkan kepada profil guru',
+        App.can('admin.users') ? 'Untuk menguji atau menggunakan RPH dengan akaun ini: Super Admin → Pengurusan Pengguna → sunting akaun anda → tandakan "Pengguna ini ialah guru" → Simpan, kemudian log keluar dan log masuk semula. Isi Jadual Waktu, kemudian jana RPH.' : 'Hubungi pentadbir sistem untuk memautkan akaun anda kepada profil guru.', 'user-x')}</div></div>`;
+      return;
+    }
     const ms = await App.master();
     const st = rphListState;
-    el.innerHTML = html`<div class="page-head"><div><h1>RPH Saya</h1><p>Jana RPH seminggu daripada jadual waktu, lengkapkan, kemudian hantar sekali gus (cth. Ahad–Khamis).</p></div>
-      <div class="page-actions"><button class="btn" id="btn-gen">${UI.icon('wand-2')} Jana RPH Seminggu</button><button class="btn btn-primary" id="btn-week">${UI.icon('send')} Hantar RPH Seminggu</button><button class="btn" id="btn-new">${UI.icon('plus')} RPH Baharu</button></div></div>
+    el.innerHTML = html`<div class="page-head"><div><h1>RPH Saya</h1><p>Jana RPH seminggu atau sebulan (termasuk minggu/bulan lepas) daripada jadual waktu, lengkapkan, kemudian hantar sekali gus (cth. Ahad–Khamis).</p></div>
+      <div class="page-actions"><button class="btn" id="btn-gen">${UI.icon('wand-2')} Jana RPH dari Jadual</button><button class="btn btn-primary" id="btn-week">${UI.icon('send')} Hantar RPH Seminggu</button><button class="btn" id="btn-new">${UI.icon('plus')} RPH Baharu</button></div></div>
       <div class="card">
         <div class="filters">
           <div class="field" style="flex:0 0 auto"><label>Paparan</label><div class="row" style="gap:4px"><button class="btn btn-sm ${st.view === 'week' ? 'btn-primary' : ''}" data-view="week">Mingguan</button><button class="btn btn-sm ${st.view === 'month' ? 'btn-primary' : ''}" data-view="month">Bulanan</button></div></div>
@@ -115,7 +120,11 @@ App.register('rph', {
     el.querySelector('#f-q').oninput = UI.debounce((e) => { st.q = e.target.value; load(); });
     el.querySelector('#btn-new').onclick = () => App.go('rph/new');
     const viewWeek = () => D.week(st.date, App.state.settings.weekStartDay || 0);
-    el.querySelector('#btn-gen').onclick = () => generateDialog(() => { if (st.view !== 'week') st.view = 'week'; load(); }, viewWeek());
+    el.querySelector('#btn-gen').onclick = () => generateDialog((r) => {
+      // show the generated period in the list
+      const view = D.add(r.from, 7) <= r.to ? 'month' : 'week';
+      if (r.from && (view !== st.view || r.from > st.date || r.to < st.date)) { st.view = view; st.date = r.from; App.route(); } else load();
+    }, st.view === 'month' ? D.month(st.date) : viewWeek());
     el.querySelector('#btn-week').onclick = () => weekSubmitDialog(viewWeek(), load);
     load();
   }
@@ -127,28 +136,40 @@ function weekLabel(w) {
   const days = []; for (let d = w.from; d <= w.to; d = D.add(d, 1)) if (wd.includes(D.dow(d))) days.push(d);
   if (!days.length) return D.show(w.from) + ' – ' + D.show(w.to);
   const a = days[0], b = days[days.length - 1];
+  if (D.add(w.from, 7) <= w.to) return `${D.show(w.from)} – ${D.show(w.to)}`;
   return `${D.DAYS[D.dow(a)]} ${D.show(a)} – ${D.DAYS[D.dow(b)]} ${D.show(b)}`;
 }
 
-function generateDialog(after, week) {
-  const wk = week || D.week(D.today(), App.state.settings.weekStartDay || 0);
-  const m = UI.modal({ title: 'Jana RPH Seminggu daripada Jadual Waktu', body: html`<p class="muted" style="margin-bottom:14px">Sistem akan mencipta satu RPH (status "Belum diisi") bagi setiap kelas dalam jadual waktu anda untuk minggu <b>${weekLabel(wk)}</b>. Cuti, minggu peperiksaan dan hari tiada PdP dikecualikan. RPH sedia ada tidak akan diduplikasi. Selepas dijana, anda boleh sunting, padam atau hantar RPH tersebut.</p>
-    <div class="form-grid"><div class="field"><label>Dari</label><input type="date" class="input" name="from" value="${wk.from}" required></div><div class="field"><label>Hingga</label><input type="date" class="input" name="to" value="${wk.to}" required></div></div>
-    <div class="row" style="margin-top:10px;gap:6px"><button class="btn btn-sm" data-r="this">Minggu dipaparkan</button><button class="btn btn-sm" data-r="next">Minggu depan</button><button class="btn btn-sm" data-r="month">Bulan ini</button></div>`,
+function generateDialog(after, period) {
+  const ws = App.state.settings.weekStartDay || 0;
+  const thisWk = D.week(D.today(), ws);
+  const start = period || thisWk;
+  const lastMonth = D.month(D.add(D.month(D.today()).from, -1));
+  const PRESETS = {
+    this: ['Minggu ini', thisWk], prev: ['Minggu lepas', { from: D.add(thisWk.from, -7), to: D.add(thisWk.to, -7) }], next: ['Minggu depan', { from: D.add(thisWk.from, 7), to: D.add(thisWk.to, 7) }],
+    month: ['Bulan ini', D.month(D.today())], pmonth: ['Bulan lepas', lastMonth]
+  };
+  const m = UI.modal({ title: 'Jana RPH daripada Jadual Waktu', body: html`<p class="muted" style="margin-bottom:14px">Sistem mencipta satu RPH (status "Belum diisi") bagi setiap kelas dalam jadual waktu anda dalam tempoh dipilih – termasuk minggu atau bulan yang telah lepas. Cuti dan hari tiada PdP dikecualikan. RPH sedia ada tidak diduplikasi. Selepas dijana, anda boleh sunting, padam atau hantar RPH tersebut.</p>
+    <div class="row" style="margin-bottom:10px;gap:6px;flex-wrap:wrap">${Object.entries(PRESETS).map(([k, [l]]) => html`<button type="button" class="btn btn-sm" data-r="${k}">${l}</button>`)}</div>
+    <div class="form-grid"><div class="field"><label>Dari</label><input type="date" class="input" name="from" value="${start.from}" required></div><div class="field"><label>Hingga</label><input type="date" class="input" name="to" value="${start.to}" required></div></div>
+    <p class="small muted" id="gen-lbl" style="margin-top:8px"></p>`,
     footer: html`<button class="btn" data-close>Batal</button><button class="btn btn-primary" data-ok>${UI.icon('wand-2')} Jana</button>` });
   const f = m.el.querySelector('.modal-body');
-  f.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => {
-    const r = b.dataset.r === 'this' ? wk : b.dataset.r === 'next' ? { from: D.add(wk.from, 7), to: D.add(wk.to, 7) } : D.month(D.today());
-    f.querySelector('[name=from]').value = r.from; f.querySelector('[name=to]').value = r.to;
-  });
+  const lbl = () => { const a = f.querySelector('[name=from]').value, b = f.querySelector('[name=to]').value; f.querySelector('#gen-lbl').textContent = a && b ? 'Tempoh: ' + weekLabel({ from: a, to: b }) : ''; };
+  f.querySelectorAll('[data-r]').forEach((b) => b.onclick = () => { const r = PRESETS[b.dataset.r][1]; f.querySelector('[name=from]').value = r.from; f.querySelector('[name=to]').value = r.to; lbl(); });
+  f.querySelectorAll('input[type=date]').forEach((i) => i.onchange = lbl); lbl();
   m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
     if (!UI.validate(f)) return;
+    const p = UI.formData(f);
+    if (p.to < p.from) return UI.toast('Tarikh "Hingga" mesti selepas "Dari".', 'warning');
     try {
-      const r = await App.api('rph.generate', UI.formData(f));
+      const r = await App.api('rph.generate', p);
       m.close();
-      UI.toast(r.created ? `${r.created} RPH dijana (${r.existing} sedia ada, ${r.teachingDays} hari persekolahan).` : `Tiada RPH baharu – ${r.existing} sudah wujud.`, 'success', 5000);
-      after && after();
-    } catch (err) { UI.toast(err.message, 'error'); }
+      if (r.created) UI.toast(`${r.created} RPH dijana${r.existing ? ` (${r.existing} sudah wujud)` : ''} bagi ${weekLabel(r)}.`, 'success', 6000);
+      else if (r.existing) UI.toast(`Tiada RPH baharu – semua ${r.existing} RPH bagi tempoh ini sudah wujud.`, 'info', 6000);
+      else UI.toast(r.reason || 'Tiada RPH dijana bagi tempoh ini.', 'warning', 9000);
+      after && after(r);
+    } catch (err) { UI.toast(err.message, 'error', 7000); }
   });
 }
 

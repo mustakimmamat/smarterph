@@ -119,3 +119,54 @@ suite('Phase 7 · Template without "Elemen, Bahan & Pentaksiran"', () => {
     ok(!g.missingRequired.some((m) => /Pentaksiran|PAK21/.test(m)));
   });
 });
+
+suite('Phase 7 · Generate for earlier weeks/months (late teachers)', () => {
+  const env2 = setupSchool();
+  const c2 = env2.call, t2 = env2.tokens, i2 = env2.ids, U2 = env2.ctx.Utils;
+  const today = U2.today();
+  const thisWeek = U2.weekRange(today, 0);
+  const lastMonthStart = U2.addDays(U2.monthRange(today).from, -1).slice(0, 8) + '01';
+  const lastMonth = U2.monthRange(lastMonthStart);
+  test('empty timetable → clear reason instead of silent 0', () => {
+    const r = okRes(c2('rph.generate', { from: thisWeek.from, to: thisWeek.to }, t2.guru1));
+    eq(r.created, 0); ok(r.reason && r.reason.includes('Jadual waktu anda masih kosong'));
+  });
+  test('timetable uploaded today still generates this week, last week and last month', () => {
+    okRes(c2('timetable.saveExtracted', { effectiveFrom: today, sessions: [0, 1, 2, 3, 4].map((d) => ({ dayOfWeek: d, startTime: '08:00', endTime: '09:00', subjectId: i2.sFizik.subjectId, classId: i2.c4a.classId })) }, t2.guru1));
+    eq(okRes(c2('rph.generate', { from: thisWeek.from, to: thisWeek.to }, t2.guru1)).created, 5);
+    eq(okRes(c2('rph.generate', { from: U2.addDays(thisWeek.from, -7), to: U2.addDays(thisWeek.to, -7) }, t2.guru1)).created, 5);
+    const m = okRes(c2('rph.generate', { from: lastMonth.from, to: lastMonth.to }, t2.guru1));
+    ok(m.created >= 15, 'a month of RPH for last month (' + m.created + ')');
+    const late = okRes(c2('rph.list', { from: lastMonth.from, to: lastMonth.to }, t2.guru1)).rows;
+    ok(late.every((r) => r.rphId && r.missing), 'past RPH are flagged late but can be filled');
+  });
+  test('late RPH can be filled and submitted as a week', () => {
+    const w = { from: U2.addDays(thisWeek.from, -7), to: U2.addDays(thisWeek.to, -7) };
+    okRes(c2('rph.list', w, t2.guru1)).rows.forEach((r) => okRes(c2('rph.save', { rphId: r.rphId, data: full }, t2.guru1)));
+    eq(okRes(c2('rph.submitMany', w, t2.guru1)).submitted.length, 5);
+  });
+  test('a replacement timetable applies only from its start date', () => {
+    const nextWeek = { from: U2.addDays(thisWeek.from, 7), to: U2.addDays(thisWeek.to, 7) };
+    okRes(c2('timetable.saveExtracted', { effectiveFrom: nextWeek.from, sessions: [{ dayOfWeek: 1, startTime: '10:00', endTime: '11:00', subjectId: i2.sFizik.subjectId, classId: i2.c4b.classId }] }, t2.guru1));
+    eq(okRes(c2('rph.generate', nextWeek, t2.guru1)).created, 1, 'new timetable next week');
+    const tid = okRes(c2('auth.session', {}, t2.guru1)).user.teacherId;
+    eq(env2.ctx.Compliance.slotsForTeacher(tid, U2.addDays(thisWeek.from, -7), U2.addDays(thisWeek.to, -7)).length, 5, 'old timetable still used for earlier weeks');
+  });
+});
+
+suite('Phase 7 · Google Sheets grid limits & text values', () => {
+  test('more than 1000 rows and more than 26 columns are written safely; times stay text', () => {
+    const DB = env.ctx.DB, Uz = env.ctx.Utils;
+    const tid = okRes(call('auth.session', {}, tokens.guru1)).user.teacherId;
+    DB.withLock(() => {
+      const list = [];
+      for (let i = 0; i < 1200; i++) list.push({ teacherId: tid, date: Uz.addDays('2025-01-05', i % 300), startTime: '07:30', endTime: '08:30', subjectId: ids.sFizik.subjectId, classId: ids.c4a.classId, status: 'PENDING', slotKey: 'x' + i, topic: '0123' });
+      DB.insertMany('RPH_RECORDS', list);
+    });
+    DB.reset();
+    const rowsBack = DB.all('RPH_RECORDS', (r) => String(r.slotKey).startsWith('x'));
+    eq(rowsBack.length, 1200);
+    ok(rowsBack.every((r) => r.startTime === '07:30' && r.endTime === '08:30' && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && r.topic === '0123'), 'values kept as text');
+    DB.withLock(() => DB.removeMany('RPH_RECORDS', rowsBack.map((r) => r.rphId)));
+  });
+});

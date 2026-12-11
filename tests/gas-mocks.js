@@ -33,26 +33,52 @@ class Range {
     vals.forEach((line, r) => line.forEach((v, c) => {
       const R = this.row - 1 + r, C = this.col - 1 + c;
       while (this.sheet.data.length <= R) this.sheet.data.push([]);
-      // Sheets strips a leading apostrophe (text marker)
-      this.sheet.data[R][C] = typeof v === 'string' && v.startsWith("'") ? v.slice(1) : v;
+      // Sheets strips a leading apostrophe (text marker) and keeps the rest as text.
+      if (typeof v === 'string' && v.startsWith("'")) this.sheet.data[R][C] = v.slice(1);
+      else this.sheet.data[R][C] = this.sheet.isText(R + 1) ? v : coerce(v);
     }));
     this.sheet.ss.writes++;
     return this;
   }
   clearContent() { for (let r = 0; r < this.nr; r++) for (let c = 0; c < this.nc; c++) { const line = this.sheet.data[this.row - 1 + r]; if (line) line[this.col - 1 + c] = ''; } return this; }
-  setNumberFormat() { return this; } setFontWeight() { return this; } setBackground() { return this; } setFontColor() { return this; }
+  setNumberFormat(f) { if (f === '@') for (let r = 0; r < this.nr; r++) this.sheet.text[this.row - 1 + r] = true; return this; }
+  setFontWeight() { return this; } setBackground() { return this; } setFontColor() { return this; }
+}
+
+/**
+ * What Google Sheets does to a string typed into a cell that is NOT formatted as plain text:
+ * dates and times become Date values (times on 30/12/1899, read back with the historical
+ * Kuala Lumpur offset, so minutes drift) and numeric strings lose leading zeros.
+ */
+function coerce(v) {
+  if (typeof v !== 'string') return v;
+  let m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], -8));
+  m = v.match(/^(\d{1,2}):(\d{2})$/);
+  if (m) return new Date(Date.UTC(1899, 11, 30, +m[1] - 8, +m[2]));
+  if (/^-?\d+(\.\d+)?$/.test(v)) return Number(v);
+  return v;
 }
 
 class Sheet {
-  constructor(ss, name) { this.ss = ss; this.name = name; this.data = []; }
+  // A new Google sheet is 1000 rows × 26 columns; ranges outside the grid throw.
+  constructor(ss, name) { this.ss = ss; this.name = name; this.data = []; this.maxRows = 1000; this.maxCols = 26; this.text = []; }
+  isText(row) { return !!this.text[row - 1]; }
   getName() { return this.name; }
   getLastRow() { let n = this.data.length; while (n > 0 && !(this.data[n - 1] || []).some(v => v !== '' && v !== undefined && v !== null)) n--; return n; }
   getLastColumn() { return this.data.reduce((m, r) => { let n = r.length; while (n > 0 && (r[n - 1] === '' || r[n - 1] === undefined)) n--; return Math.max(m, n); }, 0); }
-  getMaxRows() { return Math.max(this.data.length, 1000); }
-  getMaxColumns() { return Math.max(this.getLastColumn(), 26); }
-  getRange(row, col, nr, nc) { this.ss.reads++; return new Range(this, row, col, nr || 1, nc || 1); }
+  getMaxRows() { return this.maxRows; }
+  getMaxColumns() { return this.maxCols; }
+  insertRowsAfter(after, n) { this.maxRows += n; this.text.splice(after, 0, ...new Array(n).fill(!!this.text[after - 1])); return this; }
+  insertColumnsAfter(after, n) { this.maxCols += n; return this; }
+  getRange(row, col, nr, nc) {
+    this.ss.reads++;
+    nr = nr || 1; nc = nc || 1;
+    if (row < 1 || col < 1 || row + nr - 1 > this.maxRows || col + nc - 1 > this.maxCols) throw new Error('The coordinates of the range are outside the dimensions of the sheet.');
+    return new Range(this, row, col, nr, nc);
+  }
   getDataRange() { this.ss.reads++; return new Range(this, 1, 1, Math.max(this.getLastRow(), 1), Math.max(this.getLastColumn(), 1)); }
-  deleteRow(r) { this.data.splice(r - 1, 1); }
+  deleteRow(r) { if (r > this.maxRows) throw new Error('Those rows are out of bounds.'); this.data.splice(r - 1, 1); this.text.splice(r - 1, 1); this.maxRows--; }
   setFrozenRows() {}
   getSheetId() { return this.name; }
 }
@@ -105,7 +131,7 @@ function createGas(options = {}) {
       if (f.spreadsheetId) {
         const src = state.spreadsheets[f.spreadsheetId];
         const copy = new Spreadsheet(newId('SS'));
-        src.sheets.forEach(s => { const n = copy.insertSheet(s.name); n.data = JSON.parse(JSON.stringify(s.data)); });
+        src.sheets.forEach(s => { const n = copy.insertSheet(s.name); n.data = JSON.parse(JSON.stringify(s.data)); Object.assign(n, { maxRows: s.maxRows, maxCols: s.maxCols, text: s.text.slice() }); });
         state.spreadsheets[copy.id] = copy;
         const nf = { id: copy.id, blob: new Blob([], 'application/vnd.google-apps.spreadsheet', name), parent: folder && folder.getId(), trashed: false, spreadsheetId: copy.id, created: new Date() };
         state.drive.files[copy.id] = nf;
