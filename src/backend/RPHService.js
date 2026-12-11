@@ -210,6 +210,67 @@ var RPH = (function () {
       return r;
     },
 
+    /**
+     * Daily RPH: all of the teacher's RPH on one date (one per class), with full content, so the
+     * day can be edited, generated with AI, submitted and printed as one page. Slots from the
+     * timetable without a record are generated first (p.generate !== false).
+     */
+    day: function (p, ctx) {
+      var teacher = Auth.requireTeacher(ctx);
+      if (!Utils.isDate(p.date)) throw new AppError('Tarikh tidak sah.', 'VALIDATION');
+      var gen = null;
+      var pendingSlots = Compliance.slotsForTeacher(teacher.teacherId, p.date, p.date).filter(function (x) { return !x.rphId; }).length;
+      if (p.generate !== false && pendingSlots) gen = Scheduler.generateForTeacher({ from: p.date, to: p.date }, ctx);
+      var lk = lookups();
+      var revBy = {};
+      DB.all('RPH_REVIEWS', function (v) { return v.teacherId === teacher.teacherId; }).forEach(function (v) { (revBy[v.rphId] = revBy[v.rphId] || []).push(v); });
+      var slots = Utils.indexBy(Compliance.slotsForTeacher(teacher.teacherId, p.date, p.date), 'slotKey');
+      var rows = DB.all('RPH_RECORDS', function (r) { return r.teacherId === teacher.teacherId && r.date === p.date; })
+        .sort(function (a, b) { return a.startTime < b.startTime ? -1 : 1; })
+        .map(function (r0) {
+          var r = decorate(JSON.parse(JSON.stringify(r0)), lk);
+          var reviews = (revBy[r.rphId] || []).sort(function (x, y) { return x.createdAt < y.createdAt ? 1 : -1; });
+          var last = reviews.filter(function (v) { return ['REVISION_REQUIRED', 'APPROVED', 'COMMENT'].indexOf(v.action) > -1; })[0];
+          r.lastReview = last ? Utils.pick(last, ['action', 'reviewerName', 'comments', 'createdAt']) : null;
+          r.missing = slots[r.slotKey] ? slots[r.slotKey].missing : false;
+          r.permissions = { canEdit: RPH_EDITABLE_SET.indexOf(r.status) > -1, canSubmit: RPH_EDITABLE_SET.indexOf(r.status) > -1,
+            canWithdraw: r.status === RPH_STATUS.SUBMITTED, canDelete: deletable(r, reviews) };
+          r.missingRequired = missingRequired(r);
+          return r;
+        });
+      var reason = '';
+      if (!rows.length) {
+        if (!Calendar.isTeachingDay(p.date)) reason = 'Bukan hari persekolahan (cuti / hujung minggu / tiada PdP mengikut Takwim).';
+        else if (!DB.find('TIMETABLE_SESSIONS', function (x) { return x.status === 'ACTIVE' && x.teacherId === teacher.teacherId; })) reason = 'Jadual waktu anda masih kosong. Isi Jadual Waktu dahulu.';
+        else reason = 'Tiada kelas dalam jadual waktu anda pada hari ini.';
+      }
+      return { date: p.date, day: Utils.dayName(p.date), teachingDay: Calendar.isTeachingDay(p.date), rows: rows, generated: gen ? gen.created : 0, reason: reason };
+    },
+
+    /**
+     * Saves several RPH in one request (daily page). Editable records are saved as drafts;
+     * for records that are no longer editable only the reflection part is saved.
+     */
+    saveMany: function (p, ctx) {
+      var items = (p.items || []).slice(0, 20);
+      var REFL = ['reflection', 'followUp', 'studentsTotal', 'studentsAchieved', 'studentsNotAchieved'];
+      return { results: items.map(function (it) {
+        try {
+          var rec = owned(it.rphId, ctx);
+          var data = it.data || {};
+          if (RPH_EDITABLE_SET.indexOf(rec.status) > -1) {
+            var r = api.save({ rphId: it.rphId, data: data, autosave: !!p.autosave, changeNote: p.changeNote }, ctx);
+            return { rphId: it.rphId, ok: true, status: r.status, versionNo: r.versionNo, missingRequired: r.missingRequired };
+          }
+          var changed = REFL.some(function (f) { return data[f] !== undefined && String(data[f] === null ? '' : data[f]) !== String(rec[f] === null || rec[f] === undefined ? '' : rec[f]); });
+          if (!changed) return { rphId: it.rphId, ok: true, status: rec.status, unchanged: true };
+          if (!String(data.reflection || '').trim()) return { rphId: it.rphId, ok: false, error: 'RPH ini telah dihantar; hanya refleksi boleh dikemas kini (isi refleksi).' };
+          var rr = api.saveReflection({ rphId: it.rphId, reflection: data.reflection, followUp: data.followUp, studentsTotal: data.studentsTotal, studentsAchieved: data.studentsAchieved, studentsNotAchieved: data.studentsNotAchieved }, ctx);
+          return { rphId: it.rphId, ok: true, status: rr.status, versionNo: rr.versionNo };
+        } catch (e) { return { rphId: it.rphId, ok: false, error: e.message, code: e.code }; }
+      }) };
+    },
+
     /** Create or update (draft / autosave). */
     save: function (p, ctx) {
       var teacher = Auth.requireTeacher(ctx);

@@ -104,7 +104,8 @@ suite('Phase 3 · Review workflow & digital approval', () => {
     const own = okRes(call('rph.save', { data: Object.assign({ date: W.from, startTime: '12:00', endTime: '13:00', subjectId: ids.sFizik.subjectId, classId: ids.c4b.classId }, full) }, tokens.kp));
     okRes(call('rph.submit', { rphId: own.rphId }, tokens.kp));
     errRes(call('review.approve', { rphId: own.rphId }, tokens.kp), 'FORBIDDEN');
-    ok(!okRes(call('review.queue', {}, tokens.kp)).rows.some(r => r.rphId === own.rphId));
+    const mine = okRes(call('review.queue', {}, tokens.kp)).rows.find(r => r.rphId === own.rphId);
+    ok(mine && mine.isOwn, 'own RPH is listed (marked as own) but cannot be approved');
   });
   test('review history is append-only and complete', () => {
     const h = okRes(call('review.history', { rphId: b }, tokens.kp)).rows.map(r => r.action);
@@ -130,7 +131,7 @@ suite('Phase 3 · Monitoring & management dashboard', () => {
   test('management dashboard totals come from records', () => {
     const d = okRes(call('dashboard.management', p, tokens.pk));
     // guru1: 4 expected (3 submitted, 2 approved... a,b,c approved), guru2: 2 expected (1 submitted), kp: 1 expected (submitted)
-    eq(d.summary.totalTeachers, 4, 'incl. reviewer who has a teacher profile but no sessions');
+    eq(d.summary.totalTeachers, 5, 'incl. reviewer and the PK herself (teacher profiles without sessions)');
     eq(d.summary.activeTeachers, 3, 'teachers with sessions in period');
     eq(d.summary.expected, 7);
     eq(d.summary.submitted, 5);
@@ -146,7 +147,7 @@ suite('Phase 3 · Monitoring & management dashboard', () => {
   });
   test('KP dashboard limited to own scope', () => {
     const d = okRes(call('dashboard.management', p, tokens.kp));
-    eq(d.summary.totalTeachers, 1); eq(d.summary.expected, 4);
+    eq(d.summary.totalTeachers, 2, 'Aminah + KP himself'); ok(d.teachers.every(t => ['Cikgu Aminah', 'Cikgu Kamal (KP Fizik)'].includes(t.name)));
   });
   test('monitoring table filters and includes subjects', () => {
     const m = okRes(call('monitoring.teachers', Object.assign({ q: 'aminah' }, p), tokens.pk));

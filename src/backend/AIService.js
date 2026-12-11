@@ -172,6 +172,38 @@ var AI = (function () {
     return out;
   }
 
+  var RPH_JSON_SHAPE = '{"objectives":[string], "successCriteria":[string], "setInduction":string, "activities":[{"langkah":string,"masa":number,"aktiviti":string}], "closure":string, "contentStandard":string, "learningStandard":string}';
+  var RPH_RULES = 'objektif bermula "Pada akhir PdP, murid dapat ..." dan boleh diukur; kriteria kejayaan bermula "Murid boleh ..."; aktiviti berpusatkan murid; gunakan istilah DSKP.';
+
+  function lessonBrief(p, duration) {
+    return ['Subjek: ' + s(p.subject, 100), 'Kelas/Tingkatan: ' + (s(p.className, 60) || '-'), 'Tajuk: ' + s(p.topic, 300),
+      'Tempoh: ' + duration + ' minit', 'Standard Kandungan: ' + (s(p.contentStandard) || '(tidak diberi – cadangkan yang sesuai)'),
+      'Standard Pembelajaran: ' + (s(p.learningStandard) || '(tidak diberi – cadangkan yang sesuai)')].join('\n');
+  }
+
+  /** Validates one generated RPH object and maps it to editor-ready text fields. */
+  function mapRph(raw, p, duration) {
+    var o = validate(raw, { objectives: 'array', successCriteria: 'array', setInduction: 'string', activities: 'array', closure: 'string',
+      contentStandard: 'string', learningStandard: 'string' }, ['contentStandard', 'learningStandard']);
+    var warnings = [];
+    var total = 0;
+    var steps = o.activities.map(function (a, i) {
+      if (typeof a === 'string') return (i + 1) + '. ' + a;
+      var m = Number(a.masa) || 0; total += m;
+      return 'Langkah ' + (i + 1) + (a.langkah ? ' – ' + Utils.clean(a.langkah, 200) : '') + (m ? ' (' + m + ' minit)' : '') + '\n' + Utils.clean(a.aktiviti || '', 2000);
+    });
+    if (total > duration) warnings.push('Jumlah masa aktiviti (' + total + ' minit) melebihi tempoh PdP (' + duration + ' minit). Sila semak peruntukan masa.');
+    return {
+      fields: {
+        contentStandard: p.contentStandard ? s(p.contentStandard, 2000) : o.contentStandard,
+        learningStandard: p.learningStandard ? s(p.learningStandard, 2000) : o.learningStandard,
+        objectives: numbered(o.objectives), successCriteria: numbered(o.successCriteria), setInduction: o.setInduction,
+        activities: steps.join('\n\n'), closure: o.closure
+      },
+      warnings: warnings
+    };
+  }
+
   function numbered(arr) { return arr.map(function (x, i) { return (i + 1) + '. ' + (typeof x === 'string' ? x : JSON.stringify(x)); }).join('\n'); }
 
   function s(v, max) { return Utils.clean(v, max || 1500); }
@@ -189,37 +221,54 @@ var AI = (function () {
       var duration = Utils.int(p.duration, 20, 240) || 60;
       var prompt = [
         'Hasilkan Rancangan Pengajaran Harian (RPH) KSSM dalam Bahasa Melayu Malaysia.',
-        'Subjek: ' + s(p.subject, 100), 'Kelas/Tingkatan: ' + s(p.className, 60), 'Tajuk: ' + s(p.topic, 300),
-        'Tempoh: ' + duration + ' minit', 'Standard Kandungan: ' + (s(p.contentStandard) || '(tidak diberi – cadangkan yang sesuai)'),
-        'Standard Pembelajaran: ' + (s(p.learningStandard) || '(tidak diberi – cadangkan yang sesuai)'),
+        lessonBrief(p, duration),
         'Tahap murid: ' + (s(p.studentLevel, 100) || 'sederhana'), 'Arahan tambahan guru: ' + (s(p.instructions, 1000) || '-'),
         '',
         'Pulangkan JSON SAHAJA dengan kunci berikut:',
-        '{"objectives":[string], "successCriteria":[string], "setInduction":string, "activities":[{"langkah":string,"masa":number,"aktiviti":string}],',
-        ' "closure":string, "contentStandard":string, "learningStandard":string}',
-        'Peraturan: objektif bermula "Pada akhir PdP, murid dapat ..." dan boleh diukur; kriteria kejayaan bermula "Murid boleh ..."; ',
-        'jumlah "masa" set induksi + aktiviti + penutup tidak melebihi ' + duration + ' minit; aktiviti berpusatkan murid; gunakan istilah DSKP.'
+        RPH_JSON_SHAPE,
+        'Peraturan: ' + RPH_RULES + ' Jumlah "masa" set induksi + aktiviti + penutup tidak melebihi ' + duration + ' minit.'
       ].join('\n');
       var r = call({ feature: 'rph', parts: [{ text: prompt }], json: true }, ctx);
-      var o = validate(parseJson(r.text), { objectives: 'array', successCriteria: 'array', setInduction: 'string', activities: 'array', closure: 'string',
-        contentStandard: 'string', learningStandard: 'string' }, ['contentStandard', 'learningStandard']);
-      var warnings = [];
-      var total = 0;
-      var steps = o.activities.map(function (a, i) {
-        if (typeof a === 'string') return (i + 1) + '. ' + a;
-        var m = Number(a.masa) || 0; total += m;
-        return 'Langkah ' + (i + 1) + (a.langkah ? ' – ' + Utils.clean(a.langkah, 200) : '') + (m ? ' (' + m + ' minit)' : '') + '\n' + Utils.clean(a.aktiviti || '', 2000);
+      var out = mapRph(parseJson(r.text), p, duration);
+      return { fields: out.fields, warnings: out.warnings, usage: r.usage, model: r.model };
+    },
+
+    /**
+     * Daily RPH: generates the RPH of several classes (e.g. all classes on one day) in ONE request.
+     * p.items: [{key, subject, className, topic, duration, contentStandard, learningStandard}] (max 8).
+     * Returns {items:[{key, fields, warnings, error}]} – one failed item does not fail the others.
+     */
+    generateDay: function (p, ctx) {
+      var items = (Array.isArray(p.items) ? p.items : []).slice(0, 9);
+      if (!items.length) throw new AppError('Tiada kelas dipilih.', 'VALIDATION');
+      if (items.length > 8) throw new AppError('Maksimum 8 kelas bagi setiap penjanaan.', 'VALIDATION');
+      items.forEach(function (it, i) {
+        if (!s(it.subject, 100) || !s(it.topic, 300)) throw new AppError('Kelas ' + (i + 1) + ': subjek dan tajuk wajib diisi.', 'VALIDATION');
       });
-      if (total > duration) warnings.push('Jumlah masa aktiviti (' + total + ' minit) melebihi tempoh PdP (' + duration + ' minit). Sila semak peruntukan masa.');
-      return {
-        fields: {
-          contentStandard: p.contentStandard ? s(p.contentStandard, 2000) : o.contentStandard,
-          learningStandard: p.learningStandard ? s(p.learningStandard, 2000) : o.learningStandard,
-          objectives: numbered(o.objectives), successCriteria: numbered(o.successCriteria), setInduction: o.setInduction,
-          activities: steps.join('\n\n'), closure: o.closure
-        },
-        warnings: warnings, usage: r.usage, model: r.model
-      };
+      var prompt = [
+        'Hasilkan ' + items.length + ' Rancangan Pengajaran Harian (RPH) KSSM dalam Bahasa Melayu Malaysia, satu bagi setiap kelas di bawah (guru yang sama, hari yang sama).',
+        'Tahap murid: ' + (s(p.studentLevel, 100) || 'sederhana'), 'Arahan tambahan guru: ' + (s(p.instructions, 1000) || '-'), ''
+      ].concat(items.map(function (it, i) {
+        return '### Kelas ' + (i + 1) + '\n' + lessonBrief(it, Utils.int(it.duration, 20, 240) || 60);
+      })).concat([
+        '',
+        'Pulangkan JSON SAHAJA: {"rph":[ ... ]} dengan TEPAT ' + items.length + ' objek mengikut susunan kelas di atas. Setiap objek ada kunci "kelas" (nombor kelas) dan kunci berikut:',
+        RPH_JSON_SHAPE,
+        'Peraturan: ' + RPH_RULES + ' Jumlah "masa" setiap RPH tidak melebihi tempoh kelas tersebut. Jika dua kelas mempunyai subjek dan tajuk yang sama, sesuaikan aktiviti dengan kelas masing-masing.'
+      ]).join('\n');
+      var r = call({ feature: 'rph', parts: [{ text: prompt }], json: true, maxTokens: Math.min(8192 * items.length, 32768) }, ctx);
+      var o = parseJson(r.text);
+      var list = Array.isArray(o) ? o : (o && Array.isArray(o.rph) ? o.rph : null);
+      if (!list) throw new AppError('Struktur respons AI tidak sah.', 'AI_INVALID_RESPONSE');
+      var out = items.map(function (it, i) {
+        var src = list.filter(function (x) { return x && Number(x.kelas) === i + 1; })[0] || list[i];
+        try {
+          var m = mapRph(src, it, Utils.int(it.duration, 20, 240) || 60);
+          return { key: it.key, fields: m.fields, warnings: m.warnings };
+        } catch (e) { return { key: it.key, error: e.message }; }
+      });
+      if (out.every(function (x) { return x.error; })) throw new AppError(out[0].error, 'AI_INVALID_RESPONSE');
+      return { items: out, usage: r.usage, model: r.model };
     },
 
     /**

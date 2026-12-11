@@ -24,7 +24,7 @@ App.register('rph', {
     const ms = await App.master();
     const st = rphListState;
     el.innerHTML = html`<div class="page-head"><div><h1>RPH Saya</h1><p>Jana RPH seminggu atau sebulan (termasuk minggu/bulan lepas) daripada jadual waktu, lengkapkan, kemudian hantar sekali gus (cth. Ahad–Khamis).</p></div>
-      <div class="page-actions"><button class="btn" id="btn-gen">${UI.icon('wand-2')} Jana RPH dari Jadual</button><button class="btn btn-primary" id="btn-week">${UI.icon('send')} Hantar RPH Seminggu</button><button class="btn" id="btn-new">${UI.icon('plus')} RPH Baharu</button></div></div>
+      <div class="page-actions"><button class="btn" id="btn-gen">${UI.icon('wand-2')} Jana RPH dari Jadual</button><button class="btn btn-primary" id="btn-week">${UI.icon('send')} Hantar RPH Seminggu</button><a class="btn" href="#/rph-day/${D.today()}">${UI.icon('calendar-check')} RPH Harian</a><button class="btn" id="btn-new">${UI.icon('plus')} RPH Baharu</button></div></div>
       <div class="card">
         <div class="filters">
           <div class="field" style="flex:0 0 auto"><label>Paparan</label><div class="row" style="gap:4px"><button class="btn btn-sm ${st.view === 'week' ? 'btn-primary' : ''}" data-view="week">Mingguan</button><button class="btn btn-sm ${st.view === 'month' ? 'btn-primary' : ''}" data-view="month">Bulanan</button></div></div>
@@ -45,7 +45,7 @@ App.register('rph', {
       rows: [], pageSize: 25, rowClass: (r) => r.missing ? 'row-missing' : '',
       columns: [
         { key: 'sel', label: '', sortable: false, width: '34px', render: (r) => r.rphId ? html`<input type="checkbox" class="sel" value="${r.rphId}" aria-label="Pilih">` : '' },
-        { key: 'date', label: 'Tarikh', render: (r) => html`<b>${D.show(r.date)}</b><div class="small muted">${r.day}</div>` },
+        { key: 'date', label: 'Tarikh', render: (r) => html`<b>${D.show(r.date)}</b><div class="small muted">${r.day} • <a href="#/rph-day/${r.date}" data-day title="Semua kelas hari ini dalam satu halaman">Harian</a></div>` },
         { key: 'startTime', label: 'Masa', render: (r) => `${r.startTime}–${r.endTime}` },
         { key: 'subjectName', label: 'Subjek / Kelas', render: (r) => html`<b>${r.subjectName}</b><div class="small muted">${r.className}</div>` },
         { key: 'topic', label: 'Tajuk', render: (r) => r.topic || html`<span class="muted">—</span>` },
@@ -59,6 +59,7 @@ App.register('rph', {
       tw.querySelectorAll('[data-del]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); bulk('delete', [b.closest('[data-act]').dataset.act]); });
       tw.querySelectorAll('[data-wd]').forEach((b) => b.onclick = (e) => { e.stopPropagation(); bulk('withdraw', [b.closest('[data-act]').dataset.act]); });
       tw.querySelectorAll('.sel').forEach((c) => { c.onclick = (e) => e.stopPropagation(); c.onchange = updateBulk; });
+      tw.querySelectorAll('[data-day]').forEach((a) => a.onclick = (e) => e.stopPropagation());
       updateBulk();
     };
     const selected = () => [...el.querySelectorAll('.sel:checked')].map((c) => c.value);
@@ -242,7 +243,7 @@ const RphEditor = {
     const lastReview = (r.reviews || []).find((v) => ['REVISION_REQUIRED', 'APPROVED', 'COMMENT'].includes(v.action));
     el.innerHTML = html`
       <div class="page-head"><div><div class="row" style="gap:10px"><a href="#/rph" class="btn btn-sm btn-ghost">${UI.icon('arrow-left')}</a><h1>${isNew ? 'RPH Baharu' : (r.subjectName + ' • ' + r.className)}</h1>${isNew ? '' : UI.status(r.status)}</div>
-        <p>${isNew ? 'Isi maklumat PdP. RPH disimpan sebagai draf sehingga anda menghantarnya.' : D.long(r.date) + ' • ' + r.startTime + '–' + r.endTime + ' • Versi ' + (r.versionNo || 1)}</p></div>
+        <p>${isNew ? 'Isi maklumat PdP. RPH disimpan sebagai draf sehingga anda menghantarnya.' : D.long(r.date) + ' • ' + r.startTime + '–' + r.endTime + ' • Versi ' + (r.versionNo || 1)}${!isNew ? html` • <a href="#/rph-day/${r.date}">RPH Harian (semua kelas hari ini)</a>` : ''}</p></div>
         <div class="page-actions"><span class="save-state" id="save-state"></span>
           ${!isNew ? html`<button class="btn" id="btn-more">${UI.icon('more-horizontal')} Lagi</button>` : ''}
           ${P.canWithdraw ? html`<button class="btn" id="btn-withdraw">${UI.icon('undo-2')} Tarik Balik untuk Sunting</button>` : ''}
@@ -494,7 +495,7 @@ App.register('rph-calendar', {
       const color = late ? 'var(--danger)' : sub === xs.length ? 'var(--success)' : 'var(--warning)';
       return html`<button class="cal-ev" style="background:#F8FAFC;color:${color};font-weight:600" data-date="${d}">${sub}/${xs.length} RPH</button>`;
     }).s;
-    box.querySelectorAll('[data-date]').forEach((b) => b.onclick = () => { rphListState.view = 'week'; rphListState.date = b.dataset.date; App.go('rph'); });
+    box.querySelectorAll('[data-date]').forEach((b) => b.onclick = () => App.go('rph-day/' + b.dataset.date));
     App.icons(box);
   }
 });
@@ -517,4 +518,154 @@ function calendarGrid(range, cal, cellExtra, onEvent) {
   }
   return html`<div class="cal-grid" style="min-width:640px">${D.DAYS.map((n) => html`<div class="dh">${n.slice(0, 3)}</div>`)}${cells}</div>`;
 }
+
+/* ---------------- daily RPH: every class of one day on one page ---------------- */
+const RPH_DAY_FIELDS = RPH_SECTIONS.flatMap((sec) => sec.fields.map((f) => f[0]));
+
+App.register('rph-day', {
+  title: 'RPH Harian', perm: 'rph.own',
+  async render(el, { params }) {
+    if (!App.state.user.teacherId) return App.go('rph');
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(params[0] || '') ? params[0] : D.today();
+    UI.loadingPage(el);
+    const d = await App.api('rph.day', { date });
+    const required = App.state.settings.requiredFields || [];
+    const req = (k) => required.includes(k) ? raw(' <span class="req">*</span>') : '';
+    const editable = d.rows.filter((r) => r.permissions.canEdit);
+    const canAi = App.can('rph.ai') && editable.length;
+    const card = (r, i) => {
+      const P = r.permissions, ro = !P.canEdit;
+      const ta = (k, label, rows, half) => html`<div class="field ${half ? '' : 'full'}"><label>${label}${req(k)}</label><textarea class="textarea" data-f="${k}" rows="${rows}" ${ro ? raw('readonly') : ''}>${r[k] || ''}</textarea></div>`;
+      return html`<div class="card day-card" data-id="${r.rphId}" style="margin-bottom:16px">
+        <div class="card-head" style="flex-wrap:wrap;gap:8px"><h2 style="margin-right:auto">${i + 1}. ${r.startTime}–${r.endTime} • ${r.subjectName} • ${r.className}</h2>
+          ${UI.status(r.status, r.missing)}<span class="small muted" data-st></span>
+          ${P.canWithdraw ? html`<button class="btn btn-sm" data-wd title="Tarik balik untuk disunting">${UI.icon('undo-2')} Tarik balik</button>` : ''}
+          ${P.canDelete ? html`<button class="btn btn-sm btn-ghost" data-del title="Padam" aria-label="Padam">${UI.icon('trash-2')}</button>` : ''}
+          <a class="btn btn-sm btn-ghost" href="#/rph/${r.rphId}" title="Editor penuh (versi, salin, bahan)">${UI.icon('external-link')}</a></div>
+        <div class="card-body">
+          ${r.status === 'REVISION_REQUIRED' && r.lastReview ? html`<div class="alert alert-danger" style="margin-bottom:12px">${UI.icon('rotate-ccw')}<div><b>Perlu pembetulan</b> – ${r.lastReview.reviewerName}: ${r.lastReview.comments}</div></div>` : ''}
+          ${ro ? html`<div class="alert alert-info" style="margin-bottom:12px">${UI.icon('lock')}<div>Berstatus <b>${(STATUS[r.status] || [r.status])[0]}</b> – tidak boleh disunting${P.canWithdraw ? ' (tarik balik dahulu jika perlu ubah)' : ''}. Refleksi masih boleh dikemas kini.</div></div>` : ''}
+          <div class="form-grid"><div class="field full"><label>Tajuk${req('topic')}</label><input class="input" data-f="topic" value="${r.topic || ''}" maxlength="300" ${ro ? raw('readonly') : ''}></div>
+            ${RPH_SECTIONS.map((sec) => sec.fields.map((f) => ta(f[0], f[1], Math.min(f[2], 4), f[3])))}</div>
+          <details style="margin-top:10px" ${r.reflection ? raw('open') : ''}><summary class="small" style="cursor:pointer;font-weight:600">${UI.icon('message-square-quote')} Refleksi PdP</summary>
+            <div class="form-grid cols-3" style="margin-top:8px">
+              <div class="field"><label>Bilangan murid</label><input type="number" min="0" max="500" class="input" data-f="studentsTotal" value="${r.studentsTotal ?? ''}"></div>
+              <div class="field"><label>Murid menguasai</label><input type="number" min="0" max="500" class="input" data-f="studentsAchieved" value="${r.studentsAchieved ?? ''}"></div>
+              <div class="field"><label>Belum menguasai</label><input type="number" min="0" max="500" class="input" data-f="studentsNotAchieved" value="${r.studentsNotAchieved ?? ''}" placeholder="auto"></div>
+              <div class="field full"><label>Refleksi${req('reflection')}</label><textarea class="textarea" data-f="reflection" rows="2">${r.reflection || ''}</textarea></div>
+              <div class="field full"><label>Tindakan susulan</label><textarea class="textarea" data-f="followUp" rows="2">${r.followUp || ''}</textarea></div></div></details>
+        </div></div>`;
+    };
+    const prev = D.add(date, -1), next = D.add(date, 1);
+    el.innerHTML = html`<div class="page-head"><div><div class="row" style="gap:10px"><a href="#/rph" class="btn btn-sm btn-ghost" aria-label="Kembali">${UI.icon('arrow-left')}</a><h1>RPH Harian</h1></div>
+        <p>${D.long(date)} • ${d.rows.length} kelas. Semua RPH hari ini dalam satu halaman – isi, jana dengan AI, simpan, hantar dan cetak sekali gus.</p></div>
+      <div class="page-actions"><span class="save-state" id="save-state"></span>
+        <button class="btn btn-sm" data-go="${prev}" aria-label="Hari sebelum">${UI.icon('chevron-left')}</button><input type="date" class="input" id="d-date" value="${date}" style="width:150px"><button class="btn btn-sm" data-go="${next}" aria-label="Hari seterusnya">${UI.icon('chevron-right')}</button></div></div>
+      ${d.rows.length ? html`<div class="card" style="margin-bottom:16px"><div class="card-body row" style="gap:8px;flex-wrap:wrap">
+        ${canAi ? html`<button class="btn btn-teal" id="d-ai">${UI.icon('sparkles')} Jana Semua dengan AI (${editable.length})</button>` : ''}
+        ${editable.length ? html`<button class="btn" id="d-save">${UI.icon('save')} Simpan Semua</button><button class="btn btn-primary" id="d-submit">${UI.icon('send')} Hantar Semua (${editable.length})</button>` : ''}
+        <span class="spacer" style="flex:1"></span><button class="btn" id="d-print">${UI.icon('printer')} Cetak</button><button class="btn" id="d-pdf">${UI.icon('file-down')} PDF</button></div></div>
+        <div id="cards">${d.rows.map(card)}</div>`
+      : html`<div class="card"><div class="card-body">${UI.empty('Tiada RPH pada hari ini', d.reason || '', 'calendar-x', App.can('timetable.own') ? html`<a class="btn" href="#/timetable">${UI.icon('clock')} Jadual Waktu</a>` : '')}</div></div>`}`;
+    App.icons(el);
+    if (d.generated) UI.toast(`${d.generated} RPH dijana daripada jadual waktu untuk hari ini.`, 'success', 5000);
+    el.querySelectorAll('[data-go]').forEach((b) => b.onclick = () => App.go('rph-day/' + b.dataset.go));
+    el.querySelector('#d-date').onchange = (e) => e.target.value && App.go('rph-day/' + e.target.value);
+    if (!d.rows.length) return;
+
+    const byId = Object.fromEntries(d.rows.map((r) => [r.rphId, r]));
+    const dirty = new Set();
+    const aiIds = new Set();
+    const stateEl = el.querySelector('#save-state');
+    const setState = (t, cls) => { stateEl.innerHTML = html`${UI.icon(cls === 'saving' ? 'loader' : cls === 'error' ? 'alert-circle' : 'check')}<span>${t}</span>`.s; App.icons(stateEl); };
+    const cardEl = (id) => el.querySelector(`.day-card[data-id="${id}"]`);
+    const collect = (id) => { const o = {}; cardEl(id).querySelectorAll('[data-f]').forEach((f) => { o[f.dataset.f] = f.value; }); if (aiIds.has(id)) o.aiAssisted = true; return o; };
+    el.querySelector('#cards').addEventListener('input', (e) => {
+      const c = e.target.closest('.day-card'); if (!c || !e.target.dataset.f || e.target.readOnly) return;
+      dirty.add(c.dataset.id); setState('Belum disimpan'); c.querySelector('[data-st]').textContent = '• belum disimpan';
+    });
+    let saving = false;
+    async function saveAll(auto) {
+      if (saving || !dirty.size) return true;
+      saving = true; setState(auto ? 'Auto-menyimpan…' : 'Menyimpan…', 'saving');
+      const ids = [...dirty]; ids.forEach((id) => dirty.delete(id));
+      try {
+        const res = await App.api('rph.saveMany', { items: ids.map((id) => ({ rphId: id, data: collect(id) })), autosave: !!auto });
+        const bad = res.results.filter((x) => !x.ok);
+        res.results.forEach((x) => { const c = cardEl(x.rphId); if (c) c.querySelector('[data-st]').textContent = x.ok ? '' : '• gagal disimpan'; if (!x.ok) dirty.add(x.rphId); });
+        if (bad.length) { setState('Sebahagian gagal disimpan', 'error'); if (!auto) UI.toast(bad.map((x) => `${byId[x.rphId].subjectName} ${byId[x.rphId].className}: ${x.error}`).join(' • '), 'error', 8000); return false; }
+        setState('Disimpan ' + D.nowHm()); return true;
+      } catch (e) { ids.forEach((id) => dirty.add(id)); setState('Gagal disimpan', 'error'); if (!auto) UI.toast(e.message, 'error'); return false; }
+      finally { saving = false; }
+    }
+    const secs = Math.max(10, Number(App.state.settings.autoSaveSeconds) || 30);
+    const timer = setInterval(() => { if (dirty.size && document.body.contains(el.querySelector('#cards'))) saveAll(true); }, secs * 1000);
+    window.onbeforeunload = (e) => { if (dirty.size) { e.preventDefault(); e.returnValue = ''; return ''; } };
+    App.beforeLeave = () => { clearInterval(timer); window.onbeforeunload = null; if (dirty.size) saveAll(true); };
+
+    const btnSave = el.querySelector('#d-save');
+    if (btnSave) btnSave.onclick = (e) => UI.busy(e.currentTarget, async () => { if (!dirty.size) return UI.toast('Tiada perubahan untuk disimpan.', 'info'); if (await saveAll(false)) UI.toast('Semua RPH hari ini disimpan.', 'success'); });
+    const btnSubmit = el.querySelector('#d-submit');
+    if (btnSubmit) btnSubmit.onclick = (e) => UI.busy(e.currentTarget, async () => {
+      if (!(await saveAll(false))) return;
+      weekSubmitDialog({ rphIds: editable.map((r) => r.rphId) }, () => { App.beforeLeave = null; App.route(); });
+    });
+    el.querySelector('#d-print').onclick = (e) => UI.busy(e.currentTarget, async () => { try { await saveAll(true); UI.printHtml((await App.api('rph.dayHtml', { date })).html); } catch (err) { UI.toast(err.message, 'error'); } });
+    el.querySelector('#d-pdf').onclick = (e) => UI.busy(e.currentTarget, async () => { try { await saveAll(true); const f = await App.api('rph.dayPdf', { date }); UI.download(f.base64, f.filename, f.mimeType); } catch (err) { UI.toast(err.message, 'error', 7000); } });
+    el.querySelectorAll('[data-wd]').forEach((b) => b.onclick = async () => {
+      const id = b.closest('.day-card').dataset.id;
+      if (!(await UI.confirm({ title: 'Tarik balik RPH', message: 'RPH ini akan ditarik balik daripada penyemak dan kembali menjadi draf. Teruskan?', confirmText: 'Tarik balik' }))) return;
+      UI.busy(b, async () => { try { await App.api('rph.withdraw', { rphId: id }); UI.toast('RPH ditarik balik.', 'success'); App.beforeLeave = null; App.route(); } catch (err) { UI.toast(err.message, 'error'); } });
+    });
+    el.querySelectorAll('[data-del]').forEach((b) => b.onclick = async () => {
+      const id = b.closest('.day-card').dataset.id;
+      if (!(await UI.confirm({ title: 'Padam RPH', message: 'RPH ini akan dipadam secara kekal. Teruskan?', confirmText: 'Padam', danger: true }))) return;
+      UI.busy(b, async () => { try { dirty.delete(id); await App.api('rph.delete', { rphId: id }); UI.toast('RPH dipadam.', 'success'); App.beforeLeave = null; App.route(); } catch (err) { UI.toast(err.message, 'error'); } });
+    });
+
+    const btnAi = el.querySelector('#d-ai');
+    if (btnAi) btnAi.onclick = async () => {
+      const st = await AIUI.getStatus(true);
+      const toMin = (t) => { const [h, m] = String(t || '0:0').split(':').map(Number); return h * 60 + m; };
+      const m = UI.modal({ title: 'Jana RPH Harian dengan AI', size: 'lg', body: html`${AIUI.banner(st, 'rph')}
+        <p class="muted" style="margin-bottom:12px">AI menjana RPH bagi semua kelas yang dipilih dalam satu permintaan. Isi tajuk setiap kelas. Hasil ialah draf cadangan – semak dan sunting sebelum dihantar.</p>
+        <div class="table-wrap"><table class="tbl"><thead><tr><th></th><th>Kelas</th><th>Tajuk <span class="req">*</span></th><th>Standard Kandungan (pilihan)</th></tr></thead><tbody>
+        ${editable.map((r) => { const c = cardEl(r.rphId); const v = (k) => c.querySelector(`[data-f="${k}"]`).value; return html`<tr data-k="${r.rphId}"><td><input type="checkbox" class="pick" checked aria-label="Pilih"></td>
+          <td><b>${r.subjectName}</b><div class="small muted">${r.className} • ${r.startTime}–${r.endTime}</div></td>
+          <td><input class="input" name="topic" value="${v('topic')}" maxlength="300" placeholder="cth. Gerakan Linear" style="min-width:200px"></td>
+          <td><input class="input" name="contentStandard" value="${v('contentStandard')}" placeholder="Kosong = cadangan AI" style="min-width:160px"></td></tr>`; })}</tbody></table></div>
+        <div class="form-grid" style="margin-top:12px"><div class="field"><label>Tahap murid</label><select class="select" id="ai-level"><option>sederhana</option><option>tinggi</option><option>rendah</option><option>bercampur</option></select></div>
+          <div class="field"><label class="check" style="margin-top:26px"><input type="checkbox" id="ai-ow"> Tulis ganti medan yang sudah diisi</label></div>
+          <div class="field full"><label>Arahan tambahan (pilihan)</label><input class="input" id="ai-ins" maxlength="1000" placeholder="cth. fokus kepada aktiviti berkumpulan"></div></div>`,
+        footer: html`<button class="btn" data-close>Batal</button><button class="btn btn-primary" data-gen ${!st.enabled || !st.configured ? raw('disabled') : ''}>${UI.icon('sparkles')} Jana Semua</button>` });
+      m.el.querySelector('[data-gen]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+        const rows = [...m.el.querySelectorAll('tr[data-k]')].filter((tr) => tr.querySelector('.pick').checked);
+        if (!rows.length) return UI.toast('Pilih sekurang-kurangnya satu kelas.', 'warning');
+        const missing = rows.filter((tr) => !tr.querySelector('[name=topic]').value.trim());
+        if (missing.length) { missing[0].querySelector('[name=topic]').focus(); return UI.toast('Isi tajuk bagi setiap kelas yang dipilih.', 'warning'); }
+        const items = rows.map((tr) => { const r = byId[tr.dataset.k]; const c = cardEl(r.rphId);
+          return { key: r.rphId, subject: r.subjectName, className: r.className, topic: tr.querySelector('[name=topic]').value.trim(), duration: toMin(r.endTime) - toMin(r.startTime) || 60,
+            contentStandard: tr.querySelector('[name=contentStandard]').value.trim(), learningStandard: c.querySelector('[data-f="learningStandard"]').value.trim() }; });
+        try {
+          const res = await App.api('ai.generateDay', { items, studentLevel: m.el.querySelector('#ai-level').value, instructions: m.el.querySelector('#ai-ins').value }, { noRetry: true });
+          const ow = m.el.querySelector('#ai-ow').checked;
+          const warn = [];
+          res.items.forEach((it) => {
+            const c = cardEl(it.key), r = byId[it.key];
+            if (it.error) { warn.push(`${r.subjectName} ${r.className}: ${it.error}`); return; }
+            const topic = items.find((x) => x.key === it.key).topic;
+            c.querySelector('[data-f="topic"]').value = topic;
+            Object.entries(it.fields).forEach(([k, v]) => { const t = c.querySelector(`[data-f="${k}"]`); if (t && v && (ow || !t.value.trim())) t.value = v; });
+            (it.warnings || []).forEach((w) => warn.push(`${r.subjectName} ${r.className}: ${w}`));
+            dirty.add(it.key); aiIds.add(it.key);
+          });
+          m.close();
+          await saveAll(false);
+          UI.toast(`Draf AI dimasukkan untuk ${res.items.filter((x) => !x.error).length} kelas dan disimpan. Sila semak sebelum menghantar.`, 'success', 6000);
+          if (warn.length) UI.modal({ title: 'Perhatian', body: html`<ul class="list">${warn.map((w) => html`<li><div class="l-main"><span>${w}</span></div></li>`)}</ul>` });
+        } catch (err) { UI.toast(err.message, 'error', 8000); }
+      });
+    };
+  }
+});
 </script>

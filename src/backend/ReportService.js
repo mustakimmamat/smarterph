@@ -176,6 +176,39 @@ var Reports = (function () {
     return h;
   }
 
+  function dayRecords(p, ctx) {
+    if (!Utils.isDate(p.date)) throw new AppError('Tarikh tidak sah.', 'VALIDATION');
+    var tid = p.teacherId || (ctx.teacher ? ctx.teacher.teacherId : null);
+    if (!tid) throw new AppError('Akaun anda belum dipautkan kepada profil guru.', 'NO_TEACHER_PROFILE');
+    if (!ctx.teacher || tid !== ctx.teacher.teacherId) { Auth.assert(ctx, 'review.rph'); if (ctx.perms.indexOf('*') === -1) Scope.assertTeacher(ctx, tid); }
+    var ids = DB.all('RPH_RECORDS', function (r) { return r.teacherId === tid && r.date === p.date; })
+      .sort(function (a, b) { return a.startTime < b.startTime ? -1 : 1; }).map(function (r) { return r.rphId; });
+    var rows = ids.map(function (id) { return RPH.get({ rphId: id }, ctx); });
+    var t = DB.get('TEACHERS', tid), u = t ? DB.get('USERS', t.userId) : null;
+    return { date: p.date, teacherName: u ? u.name : '', rows: rows };
+  }
+
+  function dayHtml(d) {
+    var row = function (label, val) { return '<tr><td>' + Utils.escapeHtml(label) + '</td><td>' + (val ? Utils.nl2br(val) : '-') + '</td></tr>'; };
+    var h = '<html><head><meta charset="utf-8"><title>RPH Harian ' + Utils.escapeHtml(d.date) + '</title>' + CSS +
+      '<style>.cls{border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px;margin:10px 0;page-break-inside:avoid}.cls h3{margin:0 0 6px;font-size:12px}</style></head><body>' + header();
+    h += '<div class="title">Rancangan Pengajaran Harian</div><div class="meta">' + Utils.escapeHtml(Utils.dayName(d.date)) + ', ' + Utils.displayDate(d.date) +
+      ' • Guru: ' + Utils.escapeHtml(d.teacherName) + ' • ' + d.rows.length + ' kelas</div>';
+    if (!d.rows.length) h += '<p>Tiada RPH bagi tarikh ini.</p>';
+    d.rows.forEach(function (r, i) {
+      var ach = r.studentsTotal !== null && r.studentsTotal !== undefined && r.studentsTotal !== '' ? (r.studentsAchieved === null ? '-' : r.studentsAchieved) + ' / ' + r.studentsTotal + ' murid menguasai objektif' : '';
+      h += '<div class="cls"><h3>' + (i + 1) + '. ' + Utils.escapeHtml(r.startTime + '–' + r.endTime + ' • ' + r.subjectName + ' • ' + r.className) +
+        ' <span class="badge">' + Utils.escapeHtml(STATUS_MS[r.status] || r.status) + '</span></h3><table class="kv">' +
+        row('Tajuk', r.topic) + row(RPH_FIELD_LABELS.contentStandard, r.contentStandard) + row(RPH_FIELD_LABELS.learningStandard, r.learningStandard) +
+        row(RPH_FIELD_LABELS.objectives, r.objectives) + row(RPH_FIELD_LABELS.successCriteria, r.successCriteria) + row(RPH_FIELD_LABELS.setInduction, r.setInduction) +
+        row(RPH_FIELD_LABELS.activities, r.activities) + row(RPH_FIELD_LABELS.closure, r.closure) + row('Pencapaian', ach) +
+        row(RPH_FIELD_LABELS.reflection, r.reflection) + row(RPH_FIELD_LABELS.followUp, r.followUp) +
+        (r.status === 'APPROVED' ? row('Disemak oleh', r.reviewerName + ' (' + Utils.displayDateTime(r.reviewedAt) + ')') : '') + '</table></div>';
+    });
+    h += '<table class="sig"><tr><td>Disediakan oleh:<div class="line">' + Utils.escapeHtml(d.teacherName) + '</div></td><td>Disemak oleh:<div class="line">&nbsp;</div></td></tr></table>' + footer() + '</body></html>';
+    return h;
+  }
+
   function rphHtml(r) {
     var row = function (label, val) { return '<tr><td>' + Utils.escapeHtml(label) + '</td><td>' + (val ? Utils.nl2br(val) : '-') + '</td></tr>'; };
     var h = '<html><head><meta charset="utf-8"><title>RPH ' + Utils.escapeHtml(r.rphId) + '</title>' + CSS + '</head><body>' + header();
@@ -252,6 +285,15 @@ var Reports = (function () {
       } finally {
         try { DriveApp.getFileById(tmp.getId()).setTrashed(true); } catch (e) { /* ignore */ }
       }
+    },
+
+    /** One printable page for a teacher's whole day (all classes). Reviewers may print teachers in scope. */
+    rphDayHtml: function (p, ctx) { return { html: dayHtml(dayRecords(p, ctx)) }; },
+
+    rphDayPdf: function (p, ctx) {
+      var d = dayRecords(p, ctx);
+      Audit.log(ctx, 'RPH_EXPORT_PDF', 'RPH_RECORDS', '', { date: p.date, count: d.rows.length });
+      return toPdf(dayHtml(d), safeName('RPH_Harian_' + p.date + '_' + d.teacherName));
     },
 
     rphPdf: function (p, ctx) {

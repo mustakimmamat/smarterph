@@ -33,7 +33,8 @@ var Review = (function () {
   var api = {
     /** Review queue within scope with filters. */
     queue: function (p, ctx) {
-      var scope = Scope.teacherIds(ctx);
+      var scope = Scope.teacherIds(ctx, { includeSelf: true });
+      var self = ctx.teacher ? ctx.teacher.teacherId : null;
       var set = Utils.indexBy(scope.map(function (id) { return { id: id }; }), 'id');
       var statuses = p.status ? [p.status] : ['SUBMITTED', 'UNDER_REVIEW'];
       var dir = Utils.indexBy(Users.directory().filter(function (u) { return u.teacherId; }), 'teacherId');
@@ -55,7 +56,7 @@ var Review = (function () {
           startTime: r.startTime, endTime: r.endTime, subjectName: subjects[r.subjectId] ? subjects[r.subjectId].name : '',
           className: classes[r.classId] ? classes[r.classId].name : '', topic: r.topic, status: r.status, submittedAt: r.submittedAt,
           reviewerName: r.reviewerName, reviewedAt: r.reviewedAt, versionNo: r.versionNo, aiAssisted: r.aiAssisted,
-          waitingDays: r.submittedAt ? Utils.diffDays(String(r.submittedAt).slice(0, 10), Utils.today()) : 0 };
+          waitingDays: r.submittedAt ? Utils.diffDays(String(r.submittedAt).slice(0, 10), Utils.today()) : 0, isOwn: r.teacherId === self };
       });
       rows.sort(function (a, b) { return a.submittedAt < b.submittedAt ? -1 : 1; }); // oldest first
       return { rows: rows.slice(0, 1000), total: rows.length, canApprove: Auth.can(ctx, 'review.approve') };
@@ -138,7 +139,7 @@ var Review = (function () {
      */
     history: function (p, ctx) {
       var isReviewer = Auth.can(ctx, 'review.history');
-      var scope = isReviewer ? Utils.indexBy(Scope.teacherIds(ctx).map(function (id) { return { id: id }; }), 'id') : {};
+      var scope = isReviewer ? Utils.indexBy(Scope.teacherIds(ctx, { includeSelf: true }).map(function (id) { return { id: id }; }), 'id') : {};
       var own = ctx.teacher ? ctx.teacher.teacherId : null;
       var mineOnly = !isReviewer || p.mine;
       var dir = Utils.indexBy(Users.directory().filter(function (u) { return u.teacherId; }), 'teacherId');

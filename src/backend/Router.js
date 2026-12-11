@@ -56,6 +56,10 @@ function getRoutes_() {
   'rph.deleteMany': { perm: 'rph.own', handler: function (p, ctx) { return RPH.removeMany(p, ctx); } },
   'rph.submitMany': { perm: 'rph.own', handler: function (p, ctx) { return RPH.submitMany(p, ctx); } },
   'rph.withdraw': { perm: 'rph.own', handler: function (p, ctx) { return RPH.withdraw(p, ctx); } },
+  'rph.day': { perm: 'rph.own', handler: function (p, ctx) { return RPH.day(p, ctx); } },
+  'rph.saveMany': { perm: 'rph.own', handler: function (p, ctx) { return RPH.saveMany(p, ctx); } },
+  'rph.dayHtml': { perm: ['rph.own', 'review.rph'], handler: function (p, ctx) { return Reports.rphDayHtml(p, ctx); } },
+  'rph.dayPdf': { perm: ['rph.own', 'review.rph'], handler: function (p, ctx) { return Reports.rphDayPdf(p, ctx); } },
   'rph.duplicate': { perm: 'rph.own', handler: function (p, ctx) { return RPH.duplicate(p, ctx); } },
   'rph.versions': { perm: ['rph.own', 'review.rph'], handler: function (p, ctx) { return RPH.versions(p, ctx); } },
   'rph.restoreVersion': { perm: 'rph.own', handler: function (p, ctx) { return RPH.restoreVersion(p, ctx); } },
@@ -111,6 +115,7 @@ function getRoutes_() {
   /* ---- AI ---- */
   'ai.status': { handler: function (p, ctx) { return AI.status(p, ctx); } },
   'ai.generateRph': { perm: 'rph.ai', handler: function (p, ctx) { return AI.generateRph(p, ctx); } },
+  'ai.generateDay': { perm: 'rph.ai', handler: function (p, ctx) { return AI.generateDay(p, ctx); } },
   'ai.reflection': { perm: 'rph.ai', handler: function (p, ctx) { return AI.reflection(p, ctx); } },
   'ai.quality': { perm: ['rph.ai', 'review.rph'], handler: function (p, ctx) { return AI.quality(p, ctx); } },
   'ai.chat': { perm: 'rph.ai', handler: function (p, ctx) { return AI.chat(p, ctx); } },

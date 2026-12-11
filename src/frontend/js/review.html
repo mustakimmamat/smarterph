@@ -27,14 +27,14 @@ App.register('review', {
       UI.loading(el.querySelector('#tbl'));
       data = await App.api('review.queue', reviewState);
       selected.clear(); refreshSel();
-      const selectable = (r) => data.canApprove && ['SUBMITTED', 'UNDER_REVIEW'].includes(r.status);
+      const selectable = (r) => data.canApprove && !r.isOwn && ['SUBMITTED', 'UNDER_REVIEW'].includes(r.status);
       table = UI.table(el.querySelector('#tbl'), {
         rows: data.rows, search: true, searchKeys: ['teacherName', 'subjectName', 'className', 'topic'], pageSize: 20,
         empty: UI.empty('Tiada RPH untuk disemak', 'Semua RPH dalam skop anda telah disemak.', 'clipboard-check'),
         onRow: (r) => App.go('review/' + r.rphId),
         columns: [
           { label: '', sortable: false, width: '36px', render: (r) => selectable(r) ? html`<input type="checkbox" class="sel" value="${r.rphId}" aria-label="Pilih" ${selected.has(r.rphId) ? raw('checked') : ''}>` : '' },
-          { key: 'teacherName', label: 'Guru', render: (r) => html`<b>${r.teacherName}</b><div class="small muted">${r.departmentName}</div>` },
+          { key: 'teacherName', label: 'Guru', render: (r) => html`<b>${r.teacherName}</b>${r.isOwn ? html` <span class="badge b-blue plain" title="RPH anda perlu disemak oleh penyemak lain">Anda</span>` : ''}<div class="small muted">${r.departmentName}</div>` },
           { key: 'date', label: 'Tarikh PdP', render: (r) => html`${D.show(r.date)}<div class="small muted">${r.day} ${r.startTime}–${r.endTime}</div>` },
           { key: 'subjectName', label: 'Subjek / Kelas', render: (r) => html`${r.subjectName}<div class="small muted">${r.className}</div>` },
           { key: 'topic', label: 'Tajuk', render: (r) => html`${r.topic || '-'}${r.aiAssisted ? html` <span class="badge b-teal plain" title="Dibantu AI">AI</span>` : ''}` },
@@ -68,6 +68,7 @@ async function reviewDetail(el, rphId) {
   el.innerHTML = html`<div class="page-head"><div><a href="#/review" class="small">${UI.icon('arrow-left')} Kembali ke senarai</a><h1>${r.subjectName} • ${r.className}</h1>
       <p>${r.teacherName} • ${D.long(r.date)} • ${r.startTime}–${r.endTime} • Versi ${r.versionNo || 1}</p></div>
       <div class="page-actions">${UI.status(r.status)}<button class="btn" id="print">${UI.icon('printer')} Cetak</button>${App.can(['rph.ai', 'review.rph']) ? html`<button class="btn" id="aiq">${UI.icon('sparkles')} Analisis AI</button>` : ''}</div></div>
+    ${p.isOwner ? html`<div class="alert alert-info" style="margin-bottom:14px">${UI.icon('info')}<div>Ini RPH anda sendiri. Ia perlu disemak dan diluluskan oleh penyemak lain (cth. PK Pentadbiran, Pengetua atau penyemak yang dilantik). <a href="#/rph/${r.rphId}">Buka dalam RPH Saya</a></div></div>` : ''}
     ${r.missingRequired && r.missingRequired.length ? html`<div class="alert alert-warning" style="margin-bottom:14px">${UI.icon('alert-triangle')} Medan wajib belum lengkap: ${r.missingRequired.map((k) => RPH_LABELS[k] || k).join(', ')}</div>` : ''}
     <div class="grid grid-main">
       <div class="stack">

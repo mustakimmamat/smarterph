@@ -24,7 +24,7 @@ const ACCOUNTS = {
   guru: 'aminah@demo.sekolah.my', kp: 'kamal@demo.sekolah.my', pk: 'pk@demo.sekolah.my', admin: 'admin@demo.sekolah.my'
 };
 const PAGES = {
-  guru: ['dashboard', 'rph', 'rph-calendar', 'timetable', 'ai', 'ai?t=refl', 'ai?t=quality', 'ai?t=chat', 'reflection', 'materials', 'calendar', 'my-reports', 'notifications', 'profile'],
+  guru: ['dashboard', 'rph', 'rph-day', 'rph-calendar', 'timetable', 'ai', 'ai?t=refl', 'ai?t=quality', 'ai?t=chat', 'reflection', 'materials', 'calendar', 'my-reports', 'notifications', 'profile'],
   kp: ['m-dashboard', 'review', 'monitoring', 'departments', 'panels', 'review-history', 'approval', 'reports', 'reports?type=COMPLIANCE', 'reports?type=MISSING', 'reports?type=REVIEW', 'reports?type=PANEL'],
   pk: ['m-dashboard', 'school-calendar', 'announcements', 'reports?type=MONTHLY_SCHOOL', 'reports?type=DEPARTMENT', 'monitoring'],
   admin: ['users', 'roles', 'reviewers', 'admin-timetables', 'master/SUBJECTS', 'master/CLASSES', 'master/DEPARTMENTS', 'master/SUBJECT_PANELS', 'academic', 'settings', 'ai-config', 'audit', 'database', 'backup']

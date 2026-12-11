@@ -57,7 +57,7 @@ var Dashboard = {
   management: function (p, ctx) {
     var period = Dashboard.period_(p);
     var today = Utils.today();
-    var ids = Scope.teacherIds(ctx);
+    var ids = Scope.teacherIds(ctx, { includeSelf: true });
     var dir = Utils.indexBy(Users.directory().filter(function (u) { return u.teacherId; }), 'teacherId');
     ids = ids.filter(function (id) { return dir[id] && dir[id].status === 'ACTIVE'; });
     var weekStart = Settings.get('academic.weekStartDay');

@@ -44,7 +44,7 @@ var Users = {
 
   /** Minimal teacher list for dropdowns (scoped to what the caller may see). */
   teacherOptions: function (p, ctx) {
-    var scope = Auth.can(ctx, ['admin.timetables', 'admin.users']) ? null : Scope.teacherIds(ctx);
+    var scope = Auth.can(ctx, ['admin.timetables', 'admin.users']) ? null : Scope.teacherIds(ctx, { includeSelf: true });
     return Users.directory().filter(function (u) {
       return u.teacherId && u.status === 'ACTIVE' && (!scope || scope.indexOf(u.teacherId) > -1);
     }).map(function (u) {
@@ -244,7 +244,12 @@ var Users = {
  * A user never reviews his/her own RPH.
  */
 var Scope = {
-  teacherIds: function (ctx) {
+  /**
+   * Teachers the caller may review / monitor. The caller's own teacher profile is excluded
+   * (no self-review) unless opts.includeSelf – used for lists, dashboards and reports so a
+   * manager who also teaches (e.g. Super Admin) still sees their own RPH there.
+   */
+  teacherIds: function (ctx, opts) {
     var teachers = DB.all('TEACHERS', function (t) { return t.isActive !== false; });
     var self = ctx.teacher ? ctx.teacher.teacherId : null;
     var all = Auth.can(ctx, 'scope.all');
@@ -261,8 +266,9 @@ var Scope = {
         if (a.scopeType === 'TEACHER') ids[a.scopeId] = true;
       });
     }
+    var withSelf = opts && opts.includeSelf && Auth.can(ctx, ['review.rph', 'monitoring.view', 'reports.view']);
     return teachers.filter(function (t) {
-      if (t.teacherId === self) return false;
+      if (t.teacherId === self) return !!withSelf;
       return all || ids[t.teacherId] || deps[t.departmentId] || panels[t.panelId];
     }).map(function (t) { return t.teacherId; });
   },
