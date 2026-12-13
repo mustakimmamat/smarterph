@@ -1,0 +1,134 @@
+<script>
+/* rpt.js – Rancangan Pengajaran Tahunan: upload (AI reads PDF/image/Word; CSV/Excel parsed), verify, edit.
+ * Saved rows fill Tajuk / Standard Kandungan / Standard Pembelajaran of RPH by school week (server side). */
+
+const RPT_FORMS = [1, 2, 3, 4, 5, 6].map((n) => ({ v: n, l: 'Tingkatan ' + n }));
+
+App.register('rpt', {
+  title: 'RPT Saya', perm: 'rph.own',
+  async render(el) {
+    if (!App.state.user.teacherId) { el.innerHTML = html`<div class="card"><div class="card-body">${UI.empty('Akaun ini belum dipautkan kepada profil guru', 'Hubungi pentadbir sistem.', 'user-x')}</div></div>`; return; }
+    const [d, ms] = await Promise.all([App.api('rpt.list'), App.master()]);
+    const w = d.weeks;
+    const cur = w.current;
+    const weekInfo = !w.configured
+      ? html`<div class="alert alert-warning">${UI.icon('alert-triangle')}<div><b>Tarikh Minggu 1 belum ditetapkan.</b> RPT tidak dapat dipadankan dengan RPH sehingga pentadbir menetapkan tarikh mula Minggu 1 di <i>Konfigurasi Akademik</i>.${App.can(['admin.settings', 'calendar.manage']) ? html` <a href="#/academic">Tetapkan sekarang</a>` : ''}</div></div>`
+      : html`<div class="alert alert-info">${UI.icon('calendar-range')}<div>${cur ? (cur.no ? html`Minggu semasa: <b>Minggu ${cur.no}</b> (${D.show(cur.from)} – ${D.show(cur.to)}).` : html`Minggu ini: <b>${cur.label}</b>.`) : 'Hari ini di luar sesi persekolahan.'} Tajuk, Standard Kandungan dan Standard Pembelajaran RPH diisi daripada baris RPT bagi minggu RPH tersebut, hanya ke dalam medan yang masih kosong, dan boleh disunting.</div></div>`;
+    el.innerHTML = html`<div class="page-head"><div><h1>RPT Saya</h1><p>Rancangan Pengajaran Tahunan mengikut subjek dan tingkatan. Muat naik sekali; Standard Kandungan & Standard Pembelajaran diisi automatik dalam RPH.</p></div>
+      <div class="page-actions"><button class="btn btn-primary" id="up">${UI.icon('upload')} Muat Naik RPT</button></div></div>
+      <div style="margin-bottom:16px">${weekInfo}</div>
+      <div class="card"><div class="card-head"><h2>RPT saya</h2></div><div id="mine"></div></div>
+      ${d.shared.length ? html`<div class="card" style="margin-top:16px"><div class="card-head"><h2>RPT dikongsi rakan (subjek yang anda ajar)</h2></div><div class="card-body small muted" style="padding-bottom:0">Digunakan secara automatik jika anda tiada RPT sendiri bagi subjek, tingkatan dan tahun yang sama.</div><div id="shared"></div></div>` : ''}`;
+    const cols = [
+      { key: 'subjectName', label: 'Subjek', render: (r) => html`<b>${r.subjectName}</b><div class="small muted">${r.title}</div>` },
+      { key: 'form', label: 'Tingkatan', render: (r) => 'Tingkatan ' + r.form }, { key: 'year', label: 'Tahun' },
+      { key: 'entryCount', label: 'Baris minggu' }, { key: 'sourceType', label: 'Sumber', render: (r) => r.sourceType || 'Manual' },
+      { key: 'updatedAt', label: 'Dikemas kini', render: (r) => D.showDT(r.updatedAt || r.createdAt) }];
+    UI.table(el.querySelector('#mine'), { rows: d.mine, columns: cols, pageSize: 20, onRow: (r) => openRpt(r.rptId, ms),
+      empty: UI.empty('Belum ada RPT', 'Tekan "Muat Naik RPT" untuk bermula.', 'book-open') });
+    if (d.shared.length) UI.table(el.querySelector('#shared'), { rows: d.shared, columns: cols.slice(0, 4).concat([{ key: 'teacherName', label: 'Dikongsi oleh' }]), pageSize: 10, onRow: (r) => openRpt(r.rptId, ms) });
+    el.querySelector('#up').onclick = () => rptUploadDialog(ms);
+  }
+});
+
+async function openRpt(rptId, ms) {
+  try { const r = await App.api('rpt.get', { rptId }); rptEditDialog(r, ms); } catch (e) { UI.toast(e.message, 'error'); }
+}
+
+/** Editable week table. Returns {get()} → entries. */
+function rptRowsEditor(box, entries, readOnly) {
+  let rows = entries.map((e) => Object.assign({}, e));
+  const ro = readOnly ? raw('readonly') : '';
+  const draw = () => {
+    box.innerHTML = html`<div class="table-wrap"><table class="tbl rpt-tbl"><thead><tr><th style="width:120px">Minggu</th><th>Tema / Tajuk</th><th>Standard Kandungan</th><th>Standard Pembelajaran</th>${readOnly ? '' : html`<th></th>`}</tr></thead><tbody>
+      ${rows.map((e, i) => html`<tr data-i="${i}">
+        <td><div class="row" style="gap:4px;flex-wrap:nowrap"><input class="input" type="number" min="1" max="60" data-k="weekFrom" value="${e.weekFrom ?? ''}" style="width:58px" aria-label="Minggu mula" ${ro}><span>–</span><input class="input" type="number" min="1" max="60" data-k="weekTo" value="${e.weekTo ?? ''}" style="width:58px" aria-label="Minggu akhir" ${ro}></div></td>
+        <td><input class="input" data-k="theme" value="${e.theme || ''}" placeholder="Tema" style="margin-bottom:4px;min-width:140px" ${ro}><input class="input" data-k="topic" value="${e.topic || ''}" placeholder="Tajuk" ${ro}></td>
+        <td><textarea class="textarea" data-k="contentStandard" rows="3" style="min-width:170px" ${ro}>${e.contentStandard || ''}</textarea></td>
+        <td><textarea class="textarea" data-k="learningStandard" rows="3" style="min-width:220px" ${ro}>${e.learningStandard || ''}</textarea></td>
+        ${readOnly ? '' : html`<td><button class="btn btn-sm btn-ghost" data-rm="${i}" aria-label="Buang baris">${UI.icon('trash-2')}</button></td>`}</tr>`)}</tbody></table></div>
+      ${readOnly ? '' : html`<button class="btn btn-sm" id="rpt-add" style="margin-top:10px">${UI.icon('plus')} Tambah baris</button>`}`;
+    box.querySelectorAll('[data-k]').forEach((inp) => { inp.oninput = () => { const e = rows[+inp.closest('tr').dataset.i]; e[inp.dataset.k] = inp.value; }; });
+    box.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => { rows.splice(+b.dataset.rm, 1); draw(); }; });
+    const add = box.querySelector('#rpt-add');
+    if (add) add.onclick = () => { const last = rows[rows.length - 1]; const n = last ? (+last.weekTo || +last.weekFrom || 0) + 1 : 1; rows.push({ weekFrom: n, weekTo: n }); draw(); };
+    App.icons(box);
+  };
+  draw();
+  return { get: () => rows.map((e) => Object.assign({}, e)) };
+}
+
+function rptUploadDialog(ms) {
+  const year = String(App.state.settings.academicYear || new Date().getFullYear());
+  const m = UI.modal({ title: 'Muat Naik RPT', size: 'xl', body: html`<div id="rs1">
+      <div class="form-grid cols-3">
+        <div class="field"><label>Subjek <span class="req">*</span></label><select class="select" id="r-sub">${UI.options(ms.subjects.filter((s) => s.status !== 'INACTIVE'), 'subjectId', 'name', '', '— Pilih —')}</select></div>
+        <div class="field"><label>Tingkatan <span class="req">*</span></label><select class="select" id="r-form">${UI.options(RPT_FORMS, 'v', 'l', 4)}</select></div>
+        <div class="field"><label>Tahun / sesi <span class="req">*</span></label><input class="input" id="r-year" value="${year}" maxlength="9" placeholder="2026 atau 2025/2026"><span class="hint">Sama seperti sesi dalam Konfigurasi Akademik.</span></div>
+      </div>
+      <div class="drop" id="drop" tabindex="0" style="margin-top:12px">${UI.icon('upload-cloud')}<p style="margin-top:8px"><b>Seret fail RPT ke sini</b> atau klik untuk memilih</p><p class="small">PDF, imej, Word (.docx), Excel atau CSV • maks 10 MB</p><input type="file" id="file" class="hidden" accept="application/pdf,image/png,image/jpeg,image/webp,.docx,.csv,.xlsx,.xls"></div>
+      <div class="alert alert-info" style="margin-top:14px">${UI.icon('info')}<div><b>PDF / imej / Word</b> dibaca oleh AI. <b>Excel / CSV</b>: lajur <i>Minggu, Tema, Tajuk, Standard Kandungan, Standard Pembelajaran</i>. Hasil <b>mesti disemak</b> sebelum disimpan dan boleh disunting bila-bila masa.</div></div>
+      <div class="row" style="margin-top:10px;gap:8px"><button class="btn btn-sm" id="tpl">${UI.icon('download')} Templat CSV</button><button class="btn btn-sm" id="manual">${UI.icon('table')} Isi jadual secara manual</button></div></div>
+    <div id="rs2" class="hidden"></div>`,
+    footer: html`<button class="btn" data-close>Batal</button><button class="btn btn-primary hidden" data-ok>${UI.icon('save')} Sahkan & Simpan</button>` });
+  const drop = m.el.querySelector('#drop'), input = m.el.querySelector('#file');
+  let result = null, editor = null;
+  const meta = () => ({ subjectId: m.el.querySelector('#r-sub').value, form: m.el.querySelector('#r-form').value, year: m.el.querySelector('#r-year').value.trim() });
+  const checkMeta = () => { const x = meta(); if (!x.subjectId) { UI.toast('Pilih subjek dahulu.', 'warning'); return null; } if (!/^\d{4}(\/\d{4})?$/.test(x.year)) { UI.toast('Tahun / sesi tidak sah (cth. 2026 atau 2025/2026).', 'warning'); return null; } return x; };
+  m.el.querySelector('#tpl').onclick = () => UI.saveBlob(new Blob(['﻿Minggu,Tema,Tajuk,Standard Kandungan,Standard Pembelajaran\r\n1-2,Tema 1,1.0 Tajuk,1.1 Standard kandungan,1.1.1 Standard pembelajaran\r\n,,,,1.1.2 Standard pembelajaran kedua\r\n'], { type: 'text/csv' }), 'templat-rpt.csv');
+  drop.onclick = () => { if (checkMeta()) input.click(); };
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('drag'); };
+  drop.ondragleave = () => drop.classList.remove('drag');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('drag'); if (e.dataTransfer.files[0] && checkMeta()) handle(e.dataTransfer.files[0]); };
+  input.onchange = () => input.files[0] && handle(input.files[0]);
+  m.el.querySelector('#manual').onclick = () => { if (checkMeta()) { result = { entries: [{ weekFrom: 1, weekTo: 1 }] }; verify(); } };
+  async function handle(file) {
+    const x = checkMeta(); if (!x) return;
+    const ai = file.type === 'application/pdf' || file.type.indexOf('image/') === 0 || file.name.toLowerCase().endsWith('.docx');
+    drop.innerHTML = html`<div class="spinner" style="margin:0 auto"></div><p style="margin-top:10px">Memproses <b>${file.name}</b>… ${ai ? 'AI sedang membaca RPT (sehingga 60 saat).' : ''}</p>`.s;
+    try {
+      result = await App.api('rpt.upload', Object.assign({ file: await UI.readFile(file) }, x));
+      verify();
+    } catch (err) {
+      drop.innerHTML = html`${UI.icon('alert-triangle')}<p style="margin-top:8px;color:var(--danger)">${err.message}</p><p class="small">Klik untuk cuba fail lain.</p>`.s; App.icons(drop);
+      drop.appendChild(input);
+    }
+  }
+  function verify() {
+    m.el.querySelector('#rs1').classList.add('hidden');
+    const s2 = m.el.querySelector('#rs2'); s2.classList.remove('hidden');
+    const x = meta();
+    s2.innerHTML = html`<div class="alert ${result.fileName ? 'alert-success' : 'alert-info'}" style="margin-bottom:12px">${UI.icon(result.fileName ? 'check-circle-2' : 'table')}<div>${result.fileName ? html`${result.entries.length} baris minggu dibaca daripada <b>${result.fileName}</b>${result.aiUsed ? ' oleh AI' : ''}. Semak dan betulkan sebelum menyimpan.` : 'Isi baris minggu RPT.'} ${App.lookup(ms.subjects, 'subjectId', x.subjectId)} • Tingkatan ${x.form} • ${x.year}</div></div><div id="rows"></div>`;
+    editor = rptRowsEditor(s2.querySelector('#rows'), result.entries, false);
+    m.el.querySelector('[data-ok]').classList.remove('hidden');
+    App.icons(s2);
+  }
+  m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+    try {
+      const r = await App.api('rpt.save', Object.assign(meta(), { entries: editor.get(), fileId: result.fileId || '', fileName: result.fileName || '', sourceType: result.sourceType || '' }));
+      m.close(); rptSavedToast(r); App.route();
+    } catch (err) { UI.toast(err.message, 'error', 6000); }
+  });
+}
+
+function rptSavedToast(r) {
+  UI.toast(`RPT disimpan (${r.entries.length} baris).` + (r.applied ? ` ${r.applied} RPH dikemas kini dengan SK/SP daripada RPT.` : ''), 'success', 6000);
+}
+
+function rptEditDialog(r, ms) {
+  const own = r.isOwner;
+  const m = UI.modal({ title: `${r.subjectName} • Tingkatan ${r.form} • ${r.year}`, size: 'xl', body: html`<p class="muted" style="margin-bottom:10px">${own ? 'Sunting baris dan simpan. Perubahan mengisi medan yang masih kosong dalam RPH draf / belum diisi; teks yang anda tulis dalam RPH tidak ditimpa.' : 'RPT ini dikongsi oleh ' + r.teacherName + ' (baca sahaja).'}${r.fileName ? ' Fail asal: ' + r.fileName + '.' : ''}</p><div id="rows"></div>`,
+    footer: html`${own ? html`<button class="btn btn-danger" data-del style="margin-right:auto">${UI.icon('trash-2')} Padam RPT</button>` : ''}<button class="btn" data-close>Tutup</button>${own ? html`<button class="btn btn-primary" data-ok>${UI.icon('save')} Simpan</button>` : ''}` });
+  const ed = rptRowsEditor(m.el.querySelector('#rows'), r.entries, !own);
+  if (!own) return;
+  m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+    try { const res = await App.api('rpt.save', { rptId: r.rptId, subjectId: r.subjectId, form: r.form, year: r.year, title: r.title, entries: ed.get() }); m.close(); rptSavedToast(res); App.route(); }
+    catch (err) { UI.toast(err.message, 'error', 6000); }
+  });
+  m.el.querySelector('[data-del]').onclick = async () => {
+    if (!(await UI.confirm({ title: 'Padam RPT', message: 'Padam RPT ini? Kandungan yang sudah diisi dalam RPH tidak terjejas.', confirmText: 'Padam', danger: true }))) return;
+    try { await App.api('rpt.remove', { rptId: r.rptId }); m.close(); UI.toast('RPT dipadam.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+  };
+}
+//# sourceURL=erph-rpt.js
+</script>

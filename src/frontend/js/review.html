@@ -36,7 +36,7 @@ App.register('review', {
           onRow: (g) => App.go(`review-week/${g.teacherId}/${g.from}`),
           columns: [
             { key: 'teacherName', label: 'Guru', render: (g) => html`<b>${g.teacherName}</b>${g.isOwn ? html` <span class="badge b-blue plain" title="RPH anda perlu disemak oleh penyemak lain">Anda</span>` : ''}<div class="small muted">${g.departmentName}</div>` },
-            { key: 'from', label: 'Minggu', render: (g) => html`${weekLabel(g)}` },
+            { key: 'from', label: 'Minggu', render: (g) => html`${g.week ? html`<b>Minggu ${g.week}</b><div class="small muted">${weekLabel(g)}</div>` : weekLabel(g)}` },
             { key: 'count', label: 'RPH', render: (g) => html`<b>${g.count}</b> RPH<div class="small muted">${[g.submitted + g.underReview ? (g.submitted + g.underReview) + ' menunggu' : '', g.approved ? g.approved + ' lulus' : '', g.revision ? g.revision + ' pembetulan' : ''].filter(Boolean).join(' • ')}</div>` },
             { key: 'subjects', label: 'Subjek / Kelas', render: (g) => html`${g.subjects}<div class="small muted">${g.classes}</div>` },
             { key: 'firstSubmittedAt', label: 'Dihantar', render: (g) => html`${D.showDT(g.firstSubmittedAt)}${g.waitingDays > 3 ? html`<div class="small" style="color:var(--danger)">${g.waitingDays} hari menunggu</div>` : ''}` },
@@ -91,7 +91,7 @@ App.register('review-week', {
     const stat = (icon, val, lbl, color) => html`<div class="stat"><div class="s-ico ic-${color}">${UI.icon(icon)}</div><div><div class="s-val">${val}</div><div class="s-lbl">${lbl}</div></div></div>`;
     const days = []; w.rows.forEach((r) => { if (!days.includes(r.date)) days.push(r.date); });
     el.innerHTML = html`<div class="page-head"><div><a href="#/review" class="small">${UI.icon('arrow-left')} Kembali ke senarai semakan</a>
-        <h1>${w.teacherName}</h1><p>RPH minggu <b>${weekLabel(w)}</b> • ${w.rows.length} RPH</p></div>
+        <h1>${w.teacherName}</h1><p>RPH ${w.week ? html`<b>Minggu ${w.week}</b> • ` : 'minggu '}<b>${weekLabel(w)}</b> • ${w.rows.length} RPH</p></div>
       <div class="page-actions">
         <button class="btn btn-sm" id="prev" title="Minggu sebelumnya">${UI.icon('chevron-left')}</button><button class="btn btn-sm" id="next" title="Minggu seterusnya">${UI.icon('chevron-right')}</button>
         <button class="btn" id="expand">${UI.icon('chevrons-down-up')} <span>Kembangkan semua</span></button>

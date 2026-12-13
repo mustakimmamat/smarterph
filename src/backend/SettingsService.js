@@ -46,7 +46,7 @@ var Settings = (function () {
       return {
         schoolName: a['school.name'], schoolAddress: a['school.address'], schoolCode: a['school.code'],
         academicYear: a['academic.year'], workingDays: Settings.workingDays(),
-        weekStartDay: a['academic.weekStartDay'], periods: a['academic.periods'] || [],
+        weekStartDay: a['academic.weekStartDay'], week1Start: a['academic.week1Start'] || '', totalWeeks: a['academic.totalWeeks'], periods: a['academic.periods'] || [],
         requiredFields: Utils.csv(a['rph.requiredFields']).filter(function (f) { return RPH_RETIRED_FIELDS.indexOf(f) === -1; }), autoSaveSeconds: a['rph.autoSaveSeconds'],
         aiEnabled: a['ai.enabled'], aiFeatures: a['ai.features'] || {}, hasLogo: !!a['school.logoFileId'],
         timezone: APP.TZ, version: APP.VERSION
@@ -78,6 +78,8 @@ var Settings = (function () {
           var str = type === 'json' ? (typeof raw === 'string' ? raw : JSON.stringify(raw)) : String(raw === null || raw === undefined ? '' : raw);
           if (type === 'json' && Utils.parseJson(str, undefined) === undefined) throw new AppError('JSON tidak sah untuk ' + k, 'VALIDATION');
           if (type === 'number' && str !== '' && isNaN(Number(str))) throw new AppError('Nombor tidak sah untuk ' + k, 'VALIDATION');
+          if (k === 'academic.week1Start' && str && !Utils.isDate(str)) throw new AppError('Tarikh Minggu 1 tidak sah.', 'VALIDATION');
+          if (k === 'academic.totalWeeks' && !(Number(str) >= 1 && Number(str) <= 60)) throw new AppError('Bilangan minggu mesti 1–60.', 'VALIDATION');
           if (k === 'academic.workingDays' && !Utils.csv(str).every(function (x) { return /^[0-6]$/.test(x); })) throw new AppError('Hari persekolahan tidak sah.', 'VALIDATION');
           str = Utils.clean(str, 20000);
           var existing = DB.get('SYSTEM_SETTINGS', k);

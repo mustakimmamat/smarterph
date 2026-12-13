@@ -133,7 +133,7 @@ var Review = (function () {
       q.rows.forEach(function (r) {
         var w = Utils.weekRange(r.date, ws);
         var key = r.teacherId + '|' + w.from;
-        var g = groups[key] = groups[key] || { teacherId: r.teacherId, teacherName: r.teacherName, departmentName: r.departmentName, from: w.from, to: w.to,
+        var g = groups[key] = groups[key] || { teacherId: r.teacherId, teacherName: r.teacherName, departmentName: r.departmentName, from: w.from, to: w.to, week: Weeks.no(w.from) || Weeks.no(r.date),
           count: 0, submitted: 0, underReview: 0, approved: 0, revision: 0, firstSubmittedAt: '', waitingDays: 0, isOwn: r.isOwn, subjects: {}, classes: {}, ai: 0 };
         g.count++;
         if (r.status === 'SUBMITTED') g.submitted++;
@@ -194,7 +194,7 @@ var Review = (function () {
         });
       var u = DB.get('USERS', teacher.userId);
       var slots = Compliance.slotsForTeacher(teacher.teacherId, w.from, w.to);
-      return { teacherId: teacher.teacherId, teacherName: u ? u.name : '', from: w.from, to: w.to, rows: rows, summary: Compliance.summarize(slots),
+      return { teacherId: teacher.teacherId, teacherName: u ? u.name : '', from: w.from, to: w.to, week: Weeks.no(w.from) || Weeks.no(w.to), rows: rows, summary: Compliance.summarize(slots),
         notSubmitted: slots.filter(function (x) { return !x.submitted; }).map(function (x) { return Utils.pick(x, ['date', 'day', 'startTime', 'endTime', 'status', 'missing']); }),
         isOwn: !!own, canReview: canReview, canApprove: canReview && Auth.can(ctx, 'review.approve') };
     },

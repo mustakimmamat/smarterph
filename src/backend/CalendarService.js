@@ -110,3 +110,57 @@ var Calendar = {
     } catch (e) { console.error('Calendar delete sync failed: ' + e.message); }
   }
 };
+
+/**
+ * School weeks ("Minggu 1" … "Minggu N") of the academic session.
+ * Week 1 is the week containing academic.week1Start. A week is numbered only if at least one of its
+ * working days is outside a "Cuti Sekolah" (SCHOOL_HOLIDAY) event in the school calendar; school-holiday
+ * weeks are listed but not numbered. Numbering stops at academic.totalWeeks.
+ */
+var Weeks = (function () {
+  var memo = { key: null, list: null };
+  var MAX_SPAN = 70; // calendar weeks scanned (a session never spans more)
+
+  function build() {
+    var start = Settings.get('academic.week1Start');
+    var total = Utils.int(Settings.get('academic.totalWeeks'), 1, 60) || 43;
+    var ws = Settings.get('academic.weekStartDay');
+    var wd = Settings.workingDays();
+    if (!Utils.isDate(start)) return [];
+    var hol = DB.all('SCHOOL_CALENDAR', function (e) { return e.category === 'SCHOOL_HOLIDAY'; });
+    var key = [start, total, ws, wd.join(','), JSON.stringify(hol.map(function (e) { return [e.startDate, e.endDate]; }))].join('|');
+    if (memo.key === key) return memo.list;
+    var list = [], n = 0, from = Utils.weekRange(start, ws).from;
+    for (var i = 0; i < MAX_SPAN && n < total; i++) {
+      var to = Utils.addDays(from, 6);
+      var work = Utils.dateRange(from, to).filter(function (d) { return wd.indexOf(Utils.dayOfWeek(d)) > -1; });
+      var off = work.filter(function (d) { return hol.some(function (e) { return e.startDate <= d && e.endDate >= d; }); });
+      var holiday = work.length > 0 && off.length === work.length;
+      var names = holiday ? hol.filter(function (e) { return e.startDate <= to && e.endDate >= from; }).map(function (e) { return e.title; }) : [];
+      list.push({ no: holiday ? null : ++n, from: from, to: to, holiday: holiday, label: holiday ? (names[0] || 'Cuti Sekolah') : 'Minggu ' + n });
+      from = Utils.addDays(from, 7);
+    }
+    memo = { key: key, list: list };
+    return list;
+  }
+
+  return {
+    list: function () { return build(); },
+    /** Week entry {no, from, to, holiday, label} containing `date`, or null (outside the session / not configured). */
+    of: function (date) {
+      if (!Utils.isDate(date)) return null;
+      var l = build();
+      for (var i = 0; i < l.length; i++) if (l[i].from <= date && l[i].to >= date) return l[i];
+      return null;
+    },
+    /** Week number of `date` (null in holiday weeks or outside the session). */
+    no: function (date) { var w = Weeks.of(date); return w ? w.no : null; },
+    /** Date range of week number n. */
+    range: function (n) { var l = build(); for (var i = 0; i < l.length; i++) if (l[i].no === Number(n)) return l[i]; return null; },
+    /** Route: weeks of the session (for the week picker and the academic configuration preview). */
+    api: function () {
+      return { configured: Utils.isDate(Settings.get('academic.week1Start')), week1Start: Settings.get('academic.week1Start'),
+        totalWeeks: Utils.int(Settings.get('academic.totalWeeks'), 1, 60) || 43, weeks: build(), current: Weeks.of(Utils.today()) };
+    }
+  };
+})();

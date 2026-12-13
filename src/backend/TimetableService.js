@@ -171,7 +171,7 @@ var Timetable = (function () {
   }
 
   var api = {
-    parseTable: parseTable, parseDay: parseDay, parseTime: parseTime,
+    parseTable: parseTable, parseDay: parseDay, parseTime: parseTime, readSpreadsheetBlob: readSpreadsheetBlob,
 
     get: function (p, ctx) {
       var teacher = resolveTeacher(p || {}, ctx);
@@ -360,6 +360,7 @@ var Scheduler = {
       var existingKeys = {};
       DB.all('RPH_RECORDS', function (r) { return r.date >= from && r.date <= to; }).forEach(function (r) { existingKeys[r.slotKey] = true; });
       var classes = Utils.indexBy(DB.all('CLASSES'), 'classId');
+      var rpt = RPT.resolver();
       var toCreate = [];
       teacherIds.forEach(function (tid) {
         (slotsBy[tid] || []).forEach(function (s) {
@@ -368,6 +369,9 @@ var Scheduler = {
           toCreate.push({ teacherId: tid, sessionId: s.sessionId, slotKey: s.slotKey, date: s.date, day: s.day, startTime: s.startTime, endTime: s.endTime,
             subjectId: s.subjectId, classId: s.classId, status: RPH_STATUS.PENDING, versionNo: 0,
             studentsTotal: classes[s.classId] ? classes[s.classId].studentCount : null, createdBy: ctx.user.userId, updatedBy: ctx.user.userId });
+          // Tajuk / Standard Kandungan / Standard Pembelajaran from the teacher's RPT for that school week (editable later)
+          var fill = RPT.fillFor(toCreate[toCreate.length - 1], rpt(tid, s.subjectId, s.classId, s.date));
+          if (fill) { Object.assign(toCreate[toCreate.length - 1], fill); result.fromRpt = (result.fromRpt || 0) + 1; }
         });
       });
       DB.insertMany('RPH_RECORDS', toCreate);

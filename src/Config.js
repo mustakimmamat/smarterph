@@ -113,6 +113,8 @@ var DEFAULT_SETTINGS = [
   ['academic.year', String(new Date().getFullYear()), 'string', 'academic', 'Sesi / tahun akademik'],
   ['academic.workingDays', '0,1,2,3,4', 'string', 'academic', 'Hari persekolahan (0=Ahad ... 6=Sabtu). Terengganu: Ahad–Khamis'],
   ['academic.weekStartDay', '0', 'number', 'academic', 'Hari pertama minggu (0=Ahad)'],
+  ['academic.week1Start', '', 'string', 'academic', 'Tarikh mula Minggu 1 sesi persekolahan (YYYY-MM-DD)'],
+  ['academic.totalWeeks', '43', 'number', 'academic', 'Bilangan minggu persekolahan dalam sesi'],
   ['academic.periods', JSON.stringify([
     ['07:30', '08:00'], ['08:00', '08:30'], ['08:30', '09:00'], ['09:00', '09:30'], ['09:30', '10:00'],
     ['10:20', '10:50'], ['10:50', '11:20'], ['11:20', '11:50'], ['11:50', '12:20'], ['12:20', '12:50'],
@@ -127,7 +129,7 @@ var DEFAULT_SETTINGS = [
   ['ai.temperature', '0.6', 'number', 'ai', 'Temperature'],
   ['ai.maxOutputTokens', '8192', 'number', 'ai', 'Had token output'],
   ['ai.dailyLimitPerUser', '60', 'number', 'ai', 'Had permintaan AI sehari bagi setiap pengguna'],
-  ['ai.features', JSON.stringify({ rph: true, reflection: true, quality: true, chat: true, timetable: true }), 'json', 'ai', 'Ciri AI aktif'],
+  ['ai.features', JSON.stringify({ rph: true, reflection: true, quality: true, chat: true, timetable: true, rpt: true }), 'json', 'ai', 'Ciri AI aktif'],
   ['ai.systemPrompt', 'Anda ialah pembantu pedagogi untuk guru sekolah menengah di Malaysia (KSSM). Gunakan Bahasa Melayu Malaysia yang standard, profesional dan ringkas. Patuhi DSKP KSSM, elemen PAK21, KBAT dan EMK. Jangan reka fakta, data murid atau peristiwa yang tidak diberikan.', 'string', 'ai', 'Arahan sistem AI'],
   ['notifications.emailEnabled', 'false', 'boolean', 'notifications', 'Hantar e-mel notifikasi'],
   ['notifications.reminderEnabled', 'true', 'boolean', 'notifications', 'Peringatan RPH harian'],
@@ -246,6 +248,14 @@ var SCHEMA = {
     col_('priority', 'string', { default: 'NORMAL' }), col_('targetRoles', 'csv'),
     col_('status', 'string', { default: 'PUBLISHED' }), col_('publishedAt', 'datetime'), col_('expiresAt', 'date'),
     col_('createdBy')].concat(TS_) },
+  RPT_DOCUMENTS: { pk: 'rptId', prefix: 'RPT', columns: [
+    col_('rptId', 'id'), col_('teacherId', 'string', { required: true, fk: 'TEACHERS' }),
+    col_('subjectId', 'string', { required: true, fk: 'SUBJECTS' }), col_('form', 'number', R_), col_('year', 'string', R_),
+    col_('title'), col_('fileId'), col_('fileName'), col_('sourceType'), col_('entryCount', 'number'), col_('createdBy')].concat(TS_) },
+  RPT_ENTRIES: { pk: 'entryId', prefix: 'RPE', columns: [
+    col_('entryId', 'id'), col_('rptId', 'string', { required: true, fk: 'RPT_DOCUMENTS' }),
+    col_('weekFrom', 'number', R_), col_('weekTo', 'number', R_), col_('theme', 'text'), col_('topic', 'text'),
+    col_('contentStandard', 'text'), col_('learningStandard', 'text'), col_('notes', 'text'), col_('createdAt', 'datetime')] },
   TEACHING_MATERIALS: { pk: 'materialId', prefix: 'MAT', columns: [
     col_('materialId', 'id'), col_('teacherId', 'string', { required: true, fk: 'TEACHERS' }),
     col_('title', 'string', R_), col_('description', 'text'), col_('subjectId', 'string', { fk: 'SUBJECTS' }),

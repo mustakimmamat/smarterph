@@ -18,6 +18,7 @@ var RPH = (function () {
     r.subjectCode = lk.subjects[r.subjectId] ? lk.subjects[r.subjectId].code : '';
     r.className = lk.classes[r.classId] ? lk.classes[r.classId].name : '';
     r.day = r.day || (r.date ? Utils.dayName(r.date) : '');
+    r.week = r.date ? Weeks.no(r.date) : null;
     return r;
   }
 
@@ -207,6 +208,7 @@ var RPH = (function () {
         canApprove: a.canReview && ['SUBMITTED', 'UNDER_REVIEW'].indexOf(r.status) > -1 && Auth.can(ctx, 'review.approve')
       };
       r.missingRequired = missingRequired(r);
+      if (a.isOwner && r.permissions.canEdit) { try { r.rpt = RPT.resolver()(r.teacherId, r.subjectId, r.classId, r.date); } catch (e) { r.rpt = null; } }
       return r;
     },
 
@@ -244,7 +246,7 @@ var RPH = (function () {
         else if (!DB.find('TIMETABLE_SESSIONS', function (x) { return x.status === 'ACTIVE' && x.teacherId === teacher.teacherId; })) reason = 'Jadual waktu anda masih kosong. Isi Jadual Waktu dahulu.';
         else reason = 'Tiada kelas dalam jadual waktu anda pada hari ini.';
       }
-      return { date: p.date, day: Utils.dayName(p.date), teachingDay: Calendar.isTeachingDay(p.date), rows: rows, generated: gen ? gen.created : 0, reason: reason };
+      return { date: p.date, day: Utils.dayName(p.date), week: Weeks.no(p.date), teachingDay: Calendar.isTeachingDay(p.date), rows: rows, generated: gen ? gen.created : 0, reason: reason };
     },
 
     /**

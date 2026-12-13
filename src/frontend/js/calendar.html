@@ -67,7 +67,10 @@ App.register('academic', {
             <div class="field"><label>Sesi / tahun akademik</label><input class="input" id="year" value="${s.academicYear}"></div>
             <div class="field"><label>Hari persekolahan</label><div class="row">${D.DAYS.map((n, i) => html`<label class="check"><input type="checkbox" class="wd" value="${i}" ${s.workingDays.includes(i) ? raw('checked') : ''}> ${n}</label>`)}</div><span class="hint">Terengganu: Ahad – Khamis.</span></div>
             <div class="field"><label>Hari pertama minggu</label><select class="select" id="wsd">${UI.options(D.DAYS.map((n, i) => ({ v: i, l: n })), 'v', 'l', s.weekStartDay)}</select></div>
+            <div class="form-grid" style="gap:12px"><div class="field"><label>Tarikh mula Minggu 1</label><input type="date" class="input" id="w1" value="${s.week1Start || ''}"><span class="hint">Hari pertama persekolahan sesi ini.</span></div>
+            <div class="field"><label>Bilangan minggu persekolahan</label><input type="number" min="1" max="60" class="input" id="tw" value="${s.totalWeeks || 43}"></div></div>
           </div></div>
+          <div class="card" style="grid-column:1/-1"><div class="card-head"><h2>Minggu Persekolahan</h2><span class="small muted">Minggu yang keseluruhannya "Cuti Sekolah" dalam Takwim tidak dinombor.</span></div><div class="card-body" id="weeks"><div class="spinner"></div></div></div>
           <div class="card"><div class="card-head"><h2>Peraturan RPH</h2></div><div class="card-body stack" id="rules"></div></div>
           <div class="card" style="grid-column:1/-1"><div class="card-head"><h2>Waktu PdP</h2><button class="btn btn-sm" id="addp">${UI.icon('plus')} Tambah waktu</button></div><div class="card-body"><div class="row" id="periods" style="gap:8px">
             ${periods.map((p, i) => html`<div class="row" style="gap:4px;border:1px solid var(--border);border-radius:9px;padding:4px 6px"><b class="small muted">${i + 1}</b><input type="time" class="input" data-p="${i}" data-k="0" value="${p[0]}" style="width:110px"><span>–</span><input type="time" class="input" data-p="${i}" data-k="1" value="${p[1]}" style="width:110px"><button class="btn btn-sm btn-ghost" data-rm="${i}" aria-label="Buang">${UI.icon('x')}</button></div>`)}</div></div></div>
@@ -85,17 +88,30 @@ App.register('academic', {
         if (!wd.length) return UI.toast('Pilih sekurang-kurangnya satu hari persekolahan.', 'warning');
         const bad = periods.find((p) => !p[0] || !p[1] || p[1] <= p[0]);
         if (bad) return UI.toast('Semak waktu PdP: masa tamat mesti selepas masa mula.', 'warning');
-        const values = { 'academic.year': el.querySelector('#year').value, 'academic.workingDays': wd.join(','), 'academic.weekStartDay': el.querySelector('#wsd').value, 'academic.periods': JSON.stringify(periods.sort((a, b) => a[0] < b[0] ? -1 : 1)) };
+        const values = { 'academic.year': el.querySelector('#year').value, 'academic.workingDays': wd.join(','), 'academic.weekStartDay': el.querySelector('#wsd').value, 'academic.periods': JSON.stringify(periods.sort((a, b) => a[0] < b[0] ? -1 : 1)),
+          'academic.week1Start': el.querySelector('#w1').value, 'academic.totalWeeks': el.querySelector('#tw').value || 43 };
         try {
           await App.api('settings.save', { values });
           if (App.can('admin.settings')) await App.api('settings.save', { values: { 'rph.deadlineDaysAfter': el.querySelector('#dl').value, 'rph.autoSaveSeconds': el.querySelector('#as').value, 'rph.requiredFields': [...el.querySelectorAll('.rf:checked')].map((c) => c.value).join(',') } });
           const sess = await App.api('auth.session'); App.state.settings = sess.settings;
           UI.toast('Konfigurasi akademik disimpan.', 'success');
+          loadWeeks();
         } catch (err) { UI.toast(err.message, 'error'); }
       });
+      loadWeeks();
       if (!App.can('admin.settings')) rules.innerHTML = html`<p class="muted">Peraturan RPH hanya boleh diubah oleh Super Admin.</p>`.s;
       App.icons(el);
     };
+    async function loadWeeks() {
+      const box = el.querySelector('#weeks'); if (!box) return;
+      try {
+        const w = await App.api('academic.weeks');
+        if (!w.configured) { box.innerHTML = html`<p class="muted">Tetapkan tarikh mula Minggu 1 dan simpan untuk melihat senarai minggu.</p>`.s; return; }
+        const n = w.weeks.filter((x) => x.no).length;
+        box.innerHTML = html`<p class="small muted" style="margin-bottom:10px">${n} minggu persekolahan • ${w.weeks.filter((x) => x.holiday).length} minggu cuti${w.current ? html` • Minggu ini: <b>${w.current.label}</b>` : ''}</p>
+          <div class="week-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px">${w.weeks.map((x) => html`<div style="border:1px solid var(--border);border-radius:8px;padding:6px 8px;${x.holiday ? 'background:var(--bg);color:var(--text-3)' : ''}${w.current && w.current.from === x.from ? ';border-color:var(--royal)' : ''}"><b class="small">${x.label}</b><div class="small muted">${D.show(x.from)} – ${D.show(x.to)}</div></div>`)}</div>`.s;
+      } catch (e) { UI.error(box, e); }
+    }
     if (App.can('admin.settings')) { try { const list = await App.api('settings.list'); const dl = list.find((x) => x.key === 'rph.deadlineDaysAfter'); App.state.settings._deadline = dl ? dl.value : 0; } catch (e) { /* ignore */ } }
     draw();
   }

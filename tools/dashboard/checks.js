@@ -42,7 +42,7 @@ const verdict = (pass, actual, logs, extra) => Object.assign({ status: pass ? 'p
 /* ======================================================================= */
 /* SECURITY                                                                 */
 /* ======================================================================= */
-const SELF_SERVICE = ['auth.session', 'auth.logout', 'auth.changePassword', 'profile.update', 'school.logo', 'master.all', 'announcements.list', 'notifications.list', 'notifications.markRead', 'notifications.markAllRead', 'ai.status'];
+const SELF_SERVICE = ['auth.session', 'auth.logout', 'auth.changePassword', 'profile.update', 'school.logo', 'master.all', 'announcements.list', 'notifications.list', 'notifications.markRead', 'notifications.markAllRead', 'ai.status', 'academic.weeks'];
 
 const SECURITY = [
   { id: 'SEC-01', module: 'Secrets', severity: 'Critical', description: 'No API keys or secrets in frontend source', expected: 'No Google API key (AIza…), OpenAI-style key or hard-coded GEMINI_API_KEY value in src/frontend',

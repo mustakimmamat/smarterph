@@ -34,6 +34,8 @@ A daily lesson plan (Rancangan Pengajaran Harian, RPH) management system for SM 
 | Weekly review: the review queue shows one row per teacher per week; the reviewer opens the teacher's whole week (all RPH by day, expected vs submitted slots), marks each RPH Lulus or Pulangkan with its own note, and sends one decision; the week prints as one document | ✅ | Every RPH still gets its own append-only review record; the teacher gets one summary notification. The single-RPH list is still available. |
 | RPH PDF (`HtmlBlob.getAs('application/pdf')`) | 🔌 | The HTML is generated and tested. PDF conversion itself only runs on Google's servers. |
 | Timetable: manual entry, conflict detection, CSV upload (list and grid layouts) with a verification step | ✅ | |
+| School weeks (**Minggu 1 … 43**): numbered from the date of week 1 set in *Konfigurasi Akademik*; weeks that are entirely *Cuti Sekolah* in the school calendar are not numbered; shown in the RPH list (with a week picker), editor, daily page, review queue and printouts | ✅ | Settings `academic.week1Start` (empty until the admin sets it) and `academic.totalWeeks` (default 43). |
+| **RPT** (*RPT Saya*): upload the yearly plan per subject + form; PDF / image / Word read by Gemini, Excel / CSV parsed directly; the teacher verifies and edits the week rows before saving; then the Tajuk, Standard Kandungan and Standard Pembelajaran of each RPH are filled from the row of its school week | ✅ / 🔌 | Only **empty** fields are filled (when RPH are generated, when the RPT is saved, and when the editor opens); the teacher can edit them, and *Isi semula dari RPT* re-applies. A colleague's RPT for the same subject/form/session is used when the teacher has none (read-only). AI reading is tested with mocked Gemini responses; Word files need the Drive advanced service. |
 | Timetable: Excel upload | 🔌 | Needs the **Drive advanced service (v3)**, already declared in `appsscript.json`. |
 | Timetable: image/PDF extraction (Gemini vision) with human verification | 🔌 | Needs a Gemini API key. Parsing and validation are tested with mocked responses. |
 | Automatic RPH generation that skips holidays and no-PdP days, with no duplicates; any week or month, including past ones (a teacher's first timetable also covers earlier dates) | ✅ | If nothing can be generated, the reason is shown (empty timetable, no school days, timetable not yet in force). |
@@ -111,7 +113,7 @@ npm install
 ```
 
 ```bash
-npm test                 # 213 backend tests (all 10 phases) in the GAS emulator
+npm test                 # 231 backend tests (all 11 phases) in the GAS emulator
 npm run dashboard        # live testing & performance audit dashboard → http://localhost:4173 (docs/TEST_DASHBOARD.md)
 ```
 

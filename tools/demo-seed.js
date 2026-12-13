@@ -43,6 +43,8 @@ function seed(env) {
   };
   const today = ctx.Utils.today();
   const from = ctx.Utils.addDays(ctx.Utils.weekRange(today, 0).from, -21), to = ctx.Utils.weekRange(today, 0).to;
+  // Demo school weeks: the current week is Minggu 40 (the real date of week 1 is set by the admin in Konfigurasi Akademik)
+  ok(call('settings.save', { values: { 'academic.week1Start': ctx.Utils.addDays(ctx.Utils.weekRange(today, 0).from, -7 * 39), 'academic.totalWeeks': 43 } }, A), 'weeks');
   ok(call('calendar.save', { title: 'Cuti Peristiwa (Demo)', startDate: ctx.Utils.addDays(from, 9), category: 'SPECIAL_HOLIDAY', description: 'Contoh cuti untuk demonstrasi' }, tok['pk@demo.sekolah.my']), 'cal');
   ok(call('calendar.save', { title: 'Hari Kokurikulum (Demo)', startDate: ctx.Utils.addDays(today, 3), category: 'COCURRICULAR' }, tok['pk@demo.sekolah.my']), 'cal2');
   ok(call('calendar.save', { title: 'Peperiksaan Akhir Tahun (Demo)', startDate: ctx.Utils.addDays(today, 15), endDate: ctx.Utils.addDays(today, 19), category: 'EXAM_WEEK' }, tok['pk@demo.sekolah.my']), 'cal3');

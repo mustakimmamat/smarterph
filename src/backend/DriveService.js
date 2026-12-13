@@ -5,11 +5,13 @@
  * Folder layout:  <ROOT>/Timetables, Materials, Signatures, Reports, Backups, Logos
  */
 var Files = (function () {
-  var FOLDERS = ['Timetables', 'Materials', 'Signatures', 'Reports', 'Backups', 'Logos'];
+  var FOLDERS = ['Timetables', 'Materials', 'Signatures', 'Reports', 'Backups', 'Logos', 'RPT'];
   var ALLOWED = {
     image: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
     timetable: ['image/png', 'image/jpeg', 'image/webp', 'application/pdf', 'text/csv', 'application/vnd.ms-excel',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+    rpt: ['image/png', 'image/jpeg', 'image/webp', 'application/pdf', 'text/csv', 'application/vnd.ms-excel',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
     material: null // any type except executables (checked by extension)
   };
   var BLOCKED_EXT = /\.(exe|bat|cmd|sh|js|vbs|msi|scr|jar|com|ps1|apk)$/i;
@@ -38,7 +40,7 @@ var Files = (function () {
     var mime = String(p.mimeType || 'application/octet-stream');
     var name = Utils.clean(p.name, 150).replace(/[\\/:*?"<>|]/g, '_');
     if (BLOCKED_EXT.test(name)) throw new AppError('Jenis fail tidak dibenarkan.', 'VALIDATION');
-    if (ALLOWED[kind] && ALLOWED[kind].indexOf(mime) === -1 && !(kind === 'timetable' && /\.(csv|xlsx|xls)$/i.test(name))) {
+    if (ALLOWED[kind] && ALLOWED[kind].indexOf(mime) === -1 && !(kind === 'timetable' && /\.(csv|xlsx|xls)$/i.test(name)) && !(kind === 'rpt' && /\.(csv|xlsx|xls|docx)$/i.test(name))) {
       throw new AppError('Jenis fail tidak disokong: ' + mime, 'VALIDATION');
     }
     var bytes = Utilities.base64Decode(String(p.base64).replace(/^data:[^,]+,/, ''));

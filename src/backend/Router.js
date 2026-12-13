@@ -95,6 +95,15 @@ function getRoutes_() {
   'review.decideWeek': { perm: 'review.approve', handler: function (p, ctx) { return Review.decideWeek(p, ctx); } },
   'review.bulkApprove': { perm: 'review.approve', handler: function (p, ctx) { return Review.bulkApprove(p, ctx); } },
 
+  /* ---- school weeks & RPT ---- */
+  'academic.weeks': { handler: function () { return Weeks.api(); } },
+  'rpt.list': { perm: 'rph.own', handler: function (p, ctx) { return RPT.list(p, ctx); } },
+  'rpt.get': { perm: 'rph.own', handler: function (p, ctx) { return RPT.get(p, ctx); } },
+  'rpt.upload': { perm: 'rph.own', handler: function (p, ctx) { return RPT.upload(p, ctx); } },
+  'rpt.save': { perm: 'rph.own', handler: function (p, ctx) { return RPT.save(p, ctx); } },
+  'rpt.remove': { perm: 'rph.own', handler: function (p, ctx) { return RPT.remove(p, ctx); } },
+  'rpt.suggest': { perm: 'rph.own', handler: function (p, ctx) { return RPT.suggest(p, ctx); } },
+
   /* ---- monitoring & reports ---- */
   'monitoring.teachers': { perm: 'monitoring.view', handler: function (p, ctx) { return Monitoring.teachers(p, ctx); } },
   'monitoring.incompletePreview': { perm: 'monitoring.view', handler: function (p, ctx) { return Notify.weeklyIncomplete(Object.assign({}, p, { dryRun: true }), ctx); } },
@@ -159,6 +168,7 @@ function routeRequest_(req) {
   try {
     var route = Object.prototype.hasOwnProperty.call(getRoutes_(), action) ? getRoutes_()[action] : null;
     if (!route) throw new AppError('Tindakan tidak dikenali.', 'UNKNOWN_ACTION');
+    autoUpgradeSchema_();
     var ctx = null;
     if (!route.public) {
       ctx = Auth.resolve(req.token);
@@ -174,4 +184,26 @@ function routeRequest_(req) {
     console.error('[' + action + '] ' + (e && e.stack ? e.stack : e));
     return { ok: false, error: { code: 'SERVER_ERROR', message: 'Ralat pelayan berlaku. Sila cuba lagi atau hubungi pentadbir sistem.' } };
   }
+}
+
+/**
+ * After a new version adds tables/columns (e.g. RPT_DOCUMENTS), creates them automatically on the first
+ * request instead of failing with "Helaian … tiada". Runs once per schema change (signature in Script
+ * Properties, checked through the script cache). Never removes or rewrites data.
+ */
+function autoUpgradeSchema_() {
+  try {
+    var sig = Object.keys(SCHEMA).map(function (t) { return t + ':' + SCHEMA[t].columns.map(function (c) { return c.name; }).join(','); }).join(';');
+    var h = 5381; for (var i = 0; i < sig.length; i++) h = ((h * 33) ^ sig.charCodeAt(i)) >>> 0;
+    var key = 'SCHEMA_SIG', want = String(h);
+    var cache = CacheService.getScriptCache();
+    if (cache.get(key) === want) return;
+    var props = PropertiesService.getScriptProperties();
+    if (props.getProperty(key) !== want) {
+      try { DB.count('USERS'); } catch (e) { return; } // not set up yet – first-run setup creates the schema
+      DB.withLock(function () { DB.ensureSchema(); });
+      props.setProperty(key, want);
+    }
+    cache.put(key, want, 21600);
+  } catch (e) { console.error('autoUpgradeSchema_: ' + e.message); }
 }

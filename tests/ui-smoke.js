@@ -24,7 +24,7 @@ const ACCOUNTS = {
   guru: 'aminah@demo.sekolah.my', kp: 'kamal@demo.sekolah.my', pk: 'pk@demo.sekolah.my', admin: 'admin@demo.sekolah.my'
 };
 const PAGES = {
-  guru: ['dashboard', 'rph', 'rph-day', 'rph-calendar', 'timetable', 'ai', 'ai?t=refl', 'ai?t=quality', 'ai?t=chat', 'reflection', 'materials', 'calendar', 'my-reports', 'notifications', 'profile'],
+  guru: ['dashboard', 'rph', 'rph-day', 'rph-calendar', 'timetable', 'rpt', 'ai', 'ai?t=refl', 'ai?t=quality', 'ai?t=chat', 'reflection', 'materials', 'calendar', 'my-reports', 'notifications', 'profile'],
   kp: ['m-dashboard', 'review', 'monitoring', 'departments', 'panels', 'review-history', 'approval', 'reports', 'reports?type=COMPLIANCE', 'reports?type=MISSING', 'reports?type=REVIEW', 'reports?type=PANEL'],
   pk: ['m-dashboard', 'school-calendar', 'announcements', 'reports?type=MONTHLY_SCHOOL', 'reports?type=DEPARTMENT', 'monitoring'],
   admin: ['users', 'roles', 'reviewers', 'admin-timetables', 'master/SUBJECTS', 'master/CLASSES', 'master/DEPARTMENTS', 'master/SUBJECT_PANELS', 'academic', 'settings', 'ai-config', 'audit', 'database', 'backup']
@@ -226,6 +226,60 @@ async function visit(page, errors, route, label) {
         }
       }
       await sctx.close();
+    }
+
+    /* ---------- workflow: RPT upload (AI) → SK/SP filled in the RPH of that school week ---------- */
+    console.log('\n[workflow] guru: RPT upload + automatic SK/SP');
+    {
+      await login(page, ACCOUNTS.guru);
+      errors.length = 0;
+      await page.evaluate(() => { location.hash = '#/rpt'; }); await waitIdle(page);
+      const info = await page.$eval('#view .alert', (e) => e.innerText).catch(() => '');
+      /Minggu semasa: Minggu 40/.test(info) ? ok('current school week shown (Minggu 40)') : fail('current school week shown', info.slice(0, 120));
+      await page.click('#up');
+      await page.waitForSelector('.modal #r-sub');
+      const fiz = await page.$$eval('.modal #r-sub option', (os) => (os.find((o) => o.textContent === 'Fizik') || {}).value);
+      await page.selectOption('.modal #r-sub', fiz); await page.selectOption('.modal #r-form', '4');
+      await page.setInputFiles('.modal #file', { name: 'RPT-Fizik-T4.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 demo') });
+      const rows = await page.waitForSelector('.modal .rpt-tbl tbody tr', { timeout: 20000 }).then(() => page.$$eval('.modal .rpt-tbl tbody tr', (r) => r.length)).catch(() => 0);
+      rows === 3 ? ok('AI rows shown for verification (3 weeks)') : fail('AI rows shown for verification', rows + ' rows');
+      if (rows) {
+        await page.fill('.modal .rpt-tbl tbody tr:nth-child(2) [data-k="learningStandard"]', '5.2.1 Menerangkan pelembapan\n5.2.2 Menerangkan resonans\n5.2.3 Contoh resonans (suntingan guru)');
+        await page.waitForTimeout(400); await page.screenshot({ path: path.join(SHOTS, 'rpt-verify-desktop.png') });
+        await page.click('.modal [data-ok]');
+        const t = await page.waitForSelector('.toast', { timeout: 10000 }).then((e) => e.innerText()).catch(() => '');
+        /RPT disimpan/.test(t) ? ok('RPT saved: ' + t.trim()) : fail('RPT saved', t || 'no toast');
+        await waitIdle(page);
+        (await page.$$eval('#mine tbody tr', (r) => r.length).catch(() => 0)) === 1 ? ok('RPT listed under "RPT saya"') : fail('RPT listed', 'not in table');
+        await page.screenshot({ path: path.join(SHOTS, 'rpt-desktop.png') });
+        await page.evaluate(() => { location.hash = '#/rph'; }); await waitIdle(page);
+        const target = await page.$$eval('#view tbody tr.clickable', (trs) => trs.findIndex((tr) => /M40/.test(tr.innerText) && /4 (Al-Biruni|Ibnu Sina)/.test(tr.innerText) && /Belum diisi|Draf/.test(tr.innerText)));
+        if (target < 0) fail('editable form-4 RPH in Minggu 40', 'none in list');
+        else {
+          ok('RPH list shows school week (M40)');
+          await (await page.$$('#view tbody tr.clickable'))[target].click();
+          await page.waitForSelector('#rph-form', { timeout: 10000 }); await waitIdle(page);
+          await page.waitForFunction(() => /RPT Minggu 40/.test((document.querySelector('#rpt-box') || {}).innerText || ''), null, { timeout: 8000 }).catch(() => {});
+          const box = await page.$eval('#rpt-box', (e) => e.innerText).catch(() => '');
+          const sk = await page.$eval('form [name=contentStandard]', (e) => e.value);
+          const sp = await page.$eval('form [name=learningStandard]', (e) => e.value);
+          /RPT Minggu 40/.test(box) ? ok('editor: "diambil daripada RPT Minggu 40"') : fail('editor RPT banner', box || 'empty');
+          sk === '5.2 Pelembapan dan Resonans' && /suntingan guru/.test(sp) ? ok("SK & SP filled from RPT (with the teacher's edit)") : fail('SK & SP filled', JSON.stringify({ sk, sp }));
+          const head = await page.$eval('.page-head p', (e) => e.innerText);
+          /Minggu 40/.test(head) ? ok('editor header shows Minggu 40') : fail('editor header week', head);
+          await page.fill('form [name=contentStandard]', '5.2 Pelembapan (disunting)');
+          await page.click('#btn-save'); await page.waitForTimeout(800);
+          await page.screenshot({ path: path.join(SHOTS, 'rph-editor-rpt-desktop.png') });
+          await page.evaluate(() => location.reload()); await page.waitForSelector('#rph-form', { timeout: 15000 }); await waitIdle(page); await page.waitForTimeout(600);
+          (await page.$eval('form [name=contentStandard]', (e) => e.value)) === '5.2 Pelembapan (disunting)' ? ok('teacher edit kept after reload (not overwritten by RPT)') : fail('teacher edit kept', 'overwritten');
+        }
+      }
+      if (errors.length) fail('RPT workflow errors', errors.join(' | '));
+      await login(page, ACCOUNTS.admin);
+      await page.evaluate(() => { location.hash = '#/academic'; }); await waitIdle(page);
+      await page.waitForFunction(() => /Minggu 43/.test((document.querySelector('#weeks') || {}).innerText || ''), null, { timeout: 8000 }).catch(() => {});
+      /Minggu 1[\s\S]*Minggu 43/.test(await page.$eval('#weeks', (e) => e.innerText).catch(() => '')) ? ok('academic config lists Minggu 1 … 43') : fail('academic week list', 'missing');
+      await page.$eval('#weeks', (e) => e.scrollIntoView()); await page.screenshot({ path: path.join(SHOTS, 'academic-weeks-desktop.png') });
     }
 
     /* ---------- workflow: teacher self-registration → admin approval → login ---------- */

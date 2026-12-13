@@ -375,6 +375,37 @@ var AI = (function () {
       return o;
     },
 
+    /**
+     * Reads an RPT (Rancangan Pengajaran Tahunan) – PDF/image (inline) or extracted text – into week rows.
+     * The result must be verified by the teacher before it is saved.
+     */
+    extractRpt: function (p, ctx) {
+      var parts = [];
+      if (p.text) parts.push({ text: 'Kandungan dokumen RPT:\n' + String(p.text).slice(0, 150000) });
+      else {
+        var mime = String(p.mimeType || '');
+        if (!/^image\/(png|jpe?g|webp)$/.test(mime) && mime !== 'application/pdf') throw new AppError('Jenis fail tidak disokong untuk pengekstrakan AI.', 'VALIDATION');
+        parts.push({ inline_data: { mime_type: mime, data: String(p.base64).replace(/^data:[^,]+,/, '') } });
+      }
+      var prompt = [
+        'Ini ialah Rancangan Pengajaran Tahunan (RPT) KSSM sekolah menengah Malaysia' + (p.subject ? ' bagi subjek ' + s(p.subject, 100) : '') + (p.form ? ', Tingkatan ' + s(p.form, 5) : '') + '.',
+        'Ekstrak SETIAP baris minggu. Bagi setiap baris berikan: minggu mula & minggu akhir (nombor; "M1-M2" → 1 dan 2; satu minggu → sama), tema/bidang, tajuk/unit,',
+        'Standard Kandungan (kod + pernyataan, cth. "2.1 Daya") dan Standard Pembelajaran (setiap SP pada baris baharu dengan kod, cth. "2.1.1 Menerangkan ...").',
+        'Salin teks seperti dalam dokumen – JANGAN reka, ringkaskan atau tambah standard. Abaikan minggu cuti / peperiksaan yang tiada standard.',
+        'Pulangkan JSON SAHAJA: {"entries":[{"mingguMula":number,"mingguAkhir":number,"tema":string,"tajuk":string,"standardKandungan":string,"standardPembelajaran":string}]}'
+      ].join('\n');
+      parts.push({ text: prompt });
+      var r = call({ feature: 'rpt', parts: parts, json: true, temperature: 0.1, maxTokens: 32768 }, ctx);
+      var o = validate(parseJson(r.text), { entries: 'array' });
+      var entries = o.entries.filter(function (x) { return x && typeof x === 'object'; }).map(function (x) {
+        var w = RPT.parseWeeks(String(x.mingguMula || '') + '-' + String(x.mingguAkhir || x.mingguMula || ''));
+        return { weekFrom: w ? w.from : null, weekTo: w ? w.to : null, theme: Utils.clean(x.tema, 500), topic: Utils.clean(x.tajuk, 300),
+          contentStandard: Utils.clean(x.standardKandungan, 3000), learningStandard: Utils.clean(x.standardPembelajaran, 5000) };
+      });
+      if (!entries.length) throw new AppError('Tiada baris minggu dikesan dalam RPT. Cuba fail yang lebih jelas atau isi secara manual.', 'AI_NO_DATA');
+      return { entries: entries, usage: r.usage };
+    },
+
     /* ---------------- administration ---------------- */
 
     config: function () {

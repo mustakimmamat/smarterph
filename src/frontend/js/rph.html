@@ -29,6 +29,7 @@ App.register('rph', {
         <div class="filters">
           <div class="field" style="flex:0 0 auto"><label>Paparan</label><div class="row" style="gap:4px"><button class="btn btn-sm ${st.view === 'week' ? 'btn-primary' : ''}" data-view="week">Mingguan</button><button class="btn btn-sm ${st.view === 'month' ? 'btn-primary' : ''}" data-view="month">Bulanan</button></div></div>
           <div class="field" style="flex:0 0 auto"><label>Tempoh</label><div class="row" style="gap:4px"><button class="btn btn-sm" data-nav="-1" aria-label="Sebelum">${UI.icon('chevron-left')}</button><input type="date" class="input" id="f-date" value="${st.date}" style="width:150px"><button class="btn btn-sm" data-nav="1" aria-label="Seterusnya">${UI.icon('chevron-right')}</button></div></div>
+          <div class="field hidden" id="f-week-wrap" style="flex:0 0 auto"><label>Minggu</label><select class="select" id="f-week" style="min-width:120px"></select></div>
           <div class="field"><label>Status</label><select class="select" id="f-status">${UI.options([{ v: '', l: 'Semua' }, { v: 'MISSING', l: 'Lewat / tidak dihantar' }, { v: 'NONE', l: 'Belum dijana' }, { v: 'PENDING', l: 'Belum diisi' }, { v: 'DRAFT', l: 'Draf' }, { v: 'SUBMITTED', l: 'Dihantar' }, { v: 'UNDER_REVIEW', l: 'Dalam semakan' }, { v: 'APPROVED', l: 'Diluluskan' }, { v: 'REVISION_REQUIRED', l: 'Perlu pembetulan' }], 'v', 'l', st.status)}</select></div>
           <div class="field"><label>Subjek</label><select class="select" id="f-sub">${UI.options(ms.subjects, 'subjectId', 'name', st.subjectId, 'Semua')}</select></div>
           <div class="field"><label>Kelas</label><select class="select" id="f-cls">${UI.options(ms.classes, 'classId', 'name', st.classId, 'Semua')}</select></div>
@@ -45,7 +46,7 @@ App.register('rph', {
       rows: [], pageSize: 25, rowClass: (r) => r.missing ? 'row-missing' : '',
       columns: [
         { key: 'sel', label: '', sortable: false, width: '34px', render: (r) => r.rphId ? html`<input type="checkbox" class="sel" value="${r.rphId}" aria-label="Pilih">` : '' },
-        { key: 'date', label: 'Tarikh', render: (r) => html`<b>${D.show(r.date)}</b><div class="small muted">${r.day} • <a href="#/rph-day/${r.date}" data-day title="Semua kelas hari ini dalam satu halaman">Harian</a></div>` },
+        { key: 'date', label: 'Tarikh', render: (r) => html`<b>${D.show(r.date)}</b>${r.week ? html` <span class="badge b-blue plain" title="Minggu persekolahan">M${r.week}</span>` : ''}<div class="small muted">${r.day} • <a href="#/rph-day/${r.date}" data-day title="Semua kelas hari ini dalam satu halaman">Harian</a></div>` },
         { key: 'startTime', label: 'Masa', render: (r) => `${r.startTime}–${r.endTime}` },
         { key: 'subjectName', label: 'Subjek / Kelas', render: (r) => html`<b>${r.subjectName}</b><div class="small muted">${r.className}</div>` },
         { key: 'topic', label: 'Tajuk', render: (r) => r.topic || html`<span class="muted">—</span>` },
@@ -103,10 +104,29 @@ App.register('rph', {
       try {
         const d = await App.api('rph.list', { view: st.view, date: st.date, status: st.status, subjectId: st.subjectId, classId: st.classId, q: st.q });
         const s = d.summary;
-        el.querySelector('#sum').innerHTML = html`<div class="row" style="gap:18px"><span class="muted">${D.show(d.from)} – ${D.show(d.to)}</span><span>Dijangka <b>${s.expected}</b></span><span>Dihantar <b>${s.submitted}</b></span><span>Diluluskan <b>${s.approved}</b></span><span>Perlu pembetulan <b>${s.revision}</b></span><span style="color:var(--danger)">Lewat <b>${s.missing}</b></span><span class="spacer"></span><span>Pematuhan <b>${UI.pct(s.compliance)}</b></span></div>`;
+        const wk = [...new Set(d.rows.map((r) => r.week).filter(Boolean))];
+        const wkLabel = wk.length === 1 ? 'Minggu ' + wk[0] : wk.length ? 'Minggu ' + Math.min(...wk) + '–' + Math.max(...wk) : '';
+        syncWeekSelect();
+        el.querySelector('#sum').innerHTML = html`<div class="row" style="gap:18px">${wkLabel ? html`<b>${wkLabel}</b>` : ''}<span class="muted">${D.show(d.from)} – ${D.show(d.to)}</span><span>Dijangka <b>${s.expected}</b></span><span>Dihantar <b>${s.submitted}</b></span><span>Diluluskan <b>${s.approved}</b></span><span>Perlu pembetulan <b>${s.revision}</b></span><span style="color:var(--danger)">Lewat <b>${s.missing}</b></span><span class="spacer"></span><span>Pematuhan <b>${UI.pct(s.compliance)}</b></span></div>`;
         current = d.rows; tbl.update(d.rows);
       } catch (e) { UI.error(tbl.el.querySelector('[data-tw]'), e, load); }
     }
+    // school-week picker (Minggu 1 … N) – shown once the administrator has set the date of week 1
+    let weeks = null;
+    function syncWeekSelect() {
+      const sel = el.querySelector('#f-week'); if (!sel || !weeks) return;
+      const w = weeks.find((x) => x.no && x.from <= st.date && x.to >= st.date);
+      sel.value = w ? String(w.no) : '';
+    }
+    App.api('academic.weeks').then((w) => {
+      if (!w.configured || !document.body.contains(el.querySelector('#f-week'))) return;
+      weeks = w.weeks;
+      const sel = el.querySelector('#f-week');
+      sel.innerHTML = '<option value="">—</option>' + weeks.filter((x) => x.no).map((x) => `<option value="${x.no}">Minggu ${x.no} (${D.show(x.from).slice(0, 5)})</option>`).join('');
+      el.querySelector('#f-week-wrap').classList.remove('hidden');
+      syncWeekSelect();
+      sel.onchange = () => { const x = weeks.find((y) => String(y.no) === sel.value); if (!x) return; const wasMonth = st.view !== 'week'; st.view = 'week'; st.date = x.from; if (wasMonth) return App.route(); el.querySelector('#f-date').value = st.date; load(); };
+    }).catch(() => {});
     el.querySelectorAll('[data-view]').forEach((b) => b.onclick = () => { st.view = b.dataset.view; App.route(); });
     el.querySelectorAll('[data-nav]').forEach((b) => b.onclick = () => {
       const n = +b.dataset.nav;
@@ -243,7 +263,7 @@ const RphEditor = {
     const lastReview = (r.reviews || []).find((v) => ['REVISION_REQUIRED', 'APPROVED', 'COMMENT'].includes(v.action));
     el.innerHTML = html`
       <div class="page-head"><div><div class="row" style="gap:10px"><a href="#/rph" class="btn btn-sm btn-ghost">${UI.icon('arrow-left')}</a><h1>${isNew ? 'RPH Baharu' : (r.subjectName + ' • ' + r.className)}</h1>${isNew ? '' : UI.status(r.status)}</div>
-        <p>${isNew ? 'Isi maklumat PdP. RPH disimpan sebagai draf sehingga anda menghantarnya.' : D.long(r.date) + ' • ' + r.startTime + '–' + r.endTime + ' • Versi ' + (r.versionNo || 1)}${!isNew ? html` • <a href="#/rph-day/${r.date}">RPH Harian (semua kelas hari ini)</a>` : ''}</p></div>
+        <p>${isNew ? 'Isi maklumat PdP. RPH disimpan sebagai draf sehingga anda menghantarnya.' : D.long(r.date) + (r.week ? ' • Minggu ' + r.week : '') + ' • ' + r.startTime + '–' + r.endTime + ' • Versi ' + (r.versionNo || 1)}${!isNew ? html` • <a href="#/rph-day/${r.date}">RPH Harian (semua kelas hari ini)</a>` : ''}</p></div>
         <div class="page-actions"><span class="save-state" id="save-state"></span>
           ${!isNew ? html`<button class="btn" id="btn-more">${UI.icon('more-horizontal')} Lagi</button>` : ''}
           ${P.canWithdraw ? html`<button class="btn" id="btn-withdraw">${UI.icon('undo-2')} Tarik Balik untuk Sunting</button>` : ''}
@@ -263,6 +283,7 @@ const RphEditor = {
             <div class="field"><label>Kelas <span class="req">*</span></label><select class="select" name="classId" required ${ro ? raw('disabled') : ''}>${UI.options(ms.classes.filter((c) => c.status !== 'INACTIVE' || c.classId === r.classId), 'classId', 'name', r.classId, '— Pilih —')}</select><span class="err">Wajib.</span></div>
             <div class="field"><label>Tajuk${req('topic')}</label><input class="input" name="topic" value="${r.topic || ''}" maxlength="300" ${ro ? raw('readonly') : ''}></div>
           </div>
+          ${P.canEdit ? html`<div id="rpt-box" style="margin-top:14px"></div>` : ''}
           ${RPH_SECTIONS.map((s) => html`<div class="section-title">${UI.icon(s.icon)} ${s.title}</div><div class="form-grid">${s.fields.map(fieldHtml)}</div>`)}
           <div class="section-title">${UI.icon('message-square-quote')} Refleksi PdP</div>
           <div class="form-grid cols-3">
@@ -330,6 +351,48 @@ const RphEditor = {
       if (e.target.name === 'classId' && !form.studentsTotal.value) { const c = ms.classes.find((x) => x.classId === e.target.value); if (c && c.studentCount) form.studentsTotal.value = c.studentCount; }
     });
     form.onsubmit = (e) => e.preventDefault();
+    // RPT: fill empty Tajuk / SK / SP from the RPT row of this school week (teacher can edit / re-fill)
+    const rptBox = el.querySelector('#rpt-box');
+    const RPT_KEYS = ['topic', 'contentStandard', 'learningStandard'];
+    const rptFill = (hit, overwrite) => {
+      let n = 0;
+      RPT_KEYS.forEach((k) => {
+        let v = hit.entry[k] || ''; if (k === 'topic') v = v.split('\n')[0];
+        if (v && (overwrite || !form[k].value.trim()) && form[k].value !== v) { form[k].value = v; n++; }
+      });
+      if (n) { dirty = true; setState('Belum disimpan'); updateCompleteness(); }
+      return n;
+    };
+    const rptShow = (hit) => {
+      if (!rptBox) return;
+      if (!hit || !hit.entry) {
+        rptBox.innerHTML = hit && hit.week ? html`<div class="small muted">${UI.icon('book-open')} Minggu ${hit.week}: tiada baris RPT bagi subjek / tingkatan ini. <a href="#/rpt">Muat naik RPT</a></div>`.s
+          : (hit && hit.holiday ? html`<div class="small muted">${UI.icon('book-open')} Tarikh ini dalam minggu cuti sekolah.</div>`.s : '');
+        App.icons(rptBox); return;
+      }
+      rptBox.innerHTML = html`<div class="alert alert-info" style="margin:0">${UI.icon('book-open')}<div style="flex:1">Standard Kandungan & Standard Pembelajaran diambil daripada <b>RPT Minggu ${hit.week}</b>${hit.shared ? ' (dikongsi oleh ' + hit.ownerName + ')' : ''} dan boleh disunting.
+        <div class="row" style="gap:6px;margin-top:6px"><button type="button" class="btn btn-sm" id="rpt-refill">${UI.icon('refresh-ccw')} Isi semula dari RPT</button><a class="btn btn-sm btn-ghost" href="#/rpt">Lihat RPT</a></div></div></div>`.s;
+      App.icons(rptBox);
+      rptBox.querySelector('#rpt-refill').onclick = async () => {
+        if (!(await UI.confirm({ title: 'Isi semula dari RPT', message: 'Tajuk, Standard Kandungan dan Standard Pembelajaran akan diganti dengan teks RPT Minggu ' + hit.week + '. Teruskan?', confirmText: 'Isi semula' }))) return;
+        const n = rptFill(hit, true); UI.toast(n ? 'Diisi daripada RPT. Simpan untuk mengekalkan.' : 'Tiada perubahan.', n ? 'success' : 'info');
+      };
+    };
+    const rptLookup = async () => {
+      if (!rptBox) return;
+      const d = UI.formData(form);
+      if (!d.date || !d.subjectId || !d.classId) { rptBox.innerHTML = ''; return; }
+      try {
+        const hit = await App.api('rpt.suggest', { date: d.date, subjectId: d.subjectId, classId: d.classId });
+        if (hit && hit.entry && rptFill(hit, false)) UI.toast('Tajuk / SK / SP diisi daripada RPT Minggu ' + hit.week + '.', 'info');
+        rptShow(hit);
+      } catch (e) { rptBox.innerHTML = ''; }
+    };
+    if (rptBox) {
+      if (r.rpt !== undefined) { if (r.rpt && r.rpt.entry) rptFill(r.rpt, false); rptShow(r.rpt || null); if (!r.rpt) rptLookup(); }
+      else rptLookup();
+      form.addEventListener('change', (e) => { if (['date', 'subjectId', 'classId'].includes(e.target.name)) rptLookup(); });
+    }
     updateCompleteness();
     if (!isNew) setState(r.updatedAt ? 'Disimpan ' + D.showDT(r.updatedAt) : '');
 
@@ -558,7 +621,7 @@ App.register('rph-day', {
     };
     const prev = D.add(date, -1), next = D.add(date, 1);
     el.innerHTML = html`<div class="page-head"><div><div class="row" style="gap:10px"><a href="#/rph" class="btn btn-sm btn-ghost" aria-label="Kembali">${UI.icon('arrow-left')}</a><h1>RPH Harian</h1></div>
-        <p>${D.long(date)} • ${d.rows.length} kelas. Semua RPH hari ini dalam satu halaman – isi, jana dengan AI, simpan, hantar dan cetak sekali gus.</p></div>
+        <p>${D.long(date)}${d.week ? ' • Minggu ' + d.week : ''} • ${d.rows.length} kelas. Semua RPH hari ini dalam satu halaman – isi, jana dengan AI, simpan, hantar dan cetak sekali gus.</p></div>
       <div class="page-actions"><span class="save-state" id="save-state"></span>
         <button class="btn btn-sm" data-go="${prev}" aria-label="Hari sebelum">${UI.icon('chevron-left')}</button><input type="date" class="input" id="d-date" value="${date}" style="width:150px"><button class="btn btn-sm" data-go="${next}" aria-label="Hari seterusnya">${UI.icon('chevron-right')}</button></div></div>
       ${d.rows.length ? html`<div class="card" style="margin-bottom:16px"><div class="card-body row" style="gap:8px;flex-wrap:wrap">

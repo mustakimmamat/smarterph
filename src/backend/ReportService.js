@@ -197,6 +197,7 @@ var Reports = (function () {
     var multi = d.to && d.to !== d.date;
     h += '<div class="title">Rancangan Pengajaran Harian' + (multi ? ' – Mingguan' : '') + '</div><div class="meta">' +
       (multi ? Utils.displayDate(d.date) + ' – ' + Utils.displayDate(d.to) : Utils.escapeHtml(Utils.dayName(d.date)) + ', ' + Utils.displayDate(d.date)) +
+      (Weeks.no(d.date) ? ' • Minggu ' + Weeks.no(d.date) : '') +
       ' • Guru: ' + Utils.escapeHtml(d.teacherName) + ' • ' + d.rows.length + ' kelas</div>';
     if (!d.rows.length) h += '<p>Tiada RPH bagi tarikh ini.</p>';
     var lastDate = '';
@@ -219,7 +220,7 @@ var Reports = (function () {
     var row = function (label, val) { return '<tr><td>' + Utils.escapeHtml(label) + '</td><td>' + (val ? Utils.nl2br(val) : '-') + '</td></tr>'; };
     var h = '<html><head><meta charset="utf-8"><title>RPH ' + Utils.escapeHtml(r.rphId) + '</title>' + CSS + '</head><body>' + header();
     h += '<div class="title">Rancangan Pengajaran Harian</div><div class="meta">ID: ' + Utils.escapeHtml(r.rphId) + ' • Versi ' + (r.versionNo || 1) + ' • Status: <span class="badge">' + Utils.escapeHtml(STATUS_MS[r.status] || r.status) + '</span></div>';
-    h += '<table class="kv">' + row('Guru', r.teacherName) + row('Tarikh / Hari', Utils.displayDate(r.date) + ' (' + r.day + ')') + row('Masa', r.startTime + ' – ' + r.endTime) +
+    h += '<table class="kv">' + row('Guru', r.teacherName) + row('Tarikh / Hari', Utils.displayDate(r.date) + ' (' + r.day + ')' + (r.week ? ' • Minggu ' + r.week : '')) + row('Masa', r.startTime + ' – ' + r.endTime) +
       row('Subjek', r.subjectName) + row('Kelas', r.className) + row('Tajuk', r.topic) + '</table>';
     h += '<div class="section">Standard & Objektif</div><table class="kv">' + row(RPH_FIELD_LABELS.contentStandard, r.contentStandard) + row(RPH_FIELD_LABELS.learningStandard, r.learningStandard) +
       row(RPH_FIELD_LABELS.objectives, r.objectives) + row(RPH_FIELD_LABELS.successCriteria, r.successCriteria) + '</table>';

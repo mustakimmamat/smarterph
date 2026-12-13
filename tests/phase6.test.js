@@ -64,7 +64,7 @@ suite('Phase 6 · Settings, audit & administration', () => {
   });
   test('database stats & integrity check', () => {
     const s = okRes(call('db.stats', {}, tokens.admin));
-    eq(s.tables.length, 22); ok(s.tables.every(t => t.exists));
+    eq(s.tables.length, 24); ok(s.tables.every(t => t.exists));
     eq(okRes(call('db.integrity', {}, tokens.admin)).length, 0);
   });
   test('triggers installed for reminders and backups', () => {

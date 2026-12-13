@@ -257,7 +257,7 @@ App.register('ai-config', {
   title: 'Konfigurasi AI', perm: 'admin.ai',
   async render(el) {
     const [c, logs] = await Promise.all([App.api('ai.config'), App.api('ai.logs')]);
-    const FL = { rph: 'Penjana RPH', reflection: 'Penjana refleksi', quality: 'Semakan kualiti', chat: 'Pembantu mengajar', timetable: 'Pengekstrakan jadual (OCR)' };
+    const FL = { rph: 'Penjana RPH', reflection: 'Penjana refleksi', quality: 'Semakan kualiti', chat: 'Pembantu mengajar', timetable: 'Pengekstrakan jadual (OCR)', rpt: 'Pembaca RPT (SK / SP)' };
     el.innerHTML = html`<div class="page-head"><div><h1>Konfigurasi AI (Gemini)</h1><p>Kunci API disimpan dalam Script Properties di pelayan dan tidak pernah dihantar ke pelayar.</p></div><div class="page-actions"><button class="btn" id="test" ${!c.configured ? raw('disabled') : ''}>${UI.icon('plug-zap')} Uji Sambungan</button><button class="btn btn-primary" id="save">${UI.icon('save')} Simpan</button></div></div>
       <div class="stats">${Stat('activity', 'ic-blue', logs.summary.today.requests, 'Permintaan hari ini')}${Stat('calendar', 'ic-teal', logs.summary.month.requests, 'Permintaan bulan ini')}${Stat('cpu', 'ic-amber', logs.summary.month.tokens.toLocaleString('ms-MY'), 'Token bulan ini')}${Stat('alert-triangle', 'ic-red', logs.summary.month.errors, 'Ralat bulan ini')}</div>
       <div class="grid grid-2">
