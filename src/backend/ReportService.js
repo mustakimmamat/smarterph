@@ -207,7 +207,7 @@ var Reports = (function () {
       h += '<div class="cls"><h3>' + (i + 1) + '. ' + Utils.escapeHtml(r.startTime + '–' + r.endTime + ' • ' + r.subjectName + ' • ' + r.className) +
         ' <span class="badge">' + Utils.escapeHtml(STATUS_MS[r.status] || r.status) + '</span></h3><table class="kv">' +
         row('Tajuk', r.topic) + row(RPH_FIELD_LABELS.contentStandard, r.contentStandard) + row(RPH_FIELD_LABELS.learningStandard, r.learningStandard) +
-        row(RPH_FIELD_LABELS.objectives, r.objectives) + row(RPH_FIELD_LABELS.successCriteria, r.successCriteria) + row(RPH_FIELD_LABELS.setInduction, r.setInduction) +
+        row(RPH_FIELD_LABELS.objectives, r.objectives) + row(RPH_FIELD_LABELS.setInduction, r.setInduction) +
         row(RPH_FIELD_LABELS.activities, r.activities) + row(RPH_FIELD_LABELS.closure, r.closure) + row('Pencapaian', ach) +
         row(RPH_FIELD_LABELS.reflection, r.reflection) + row(RPH_FIELD_LABELS.followUp, r.followUp) +
         (r.status === 'APPROVED' ? row('Disemak oleh', r.reviewerName + ' (' + Utils.displayDateTime(r.reviewedAt) + ')') : '') + '</table></div>';
@@ -223,7 +223,7 @@ var Reports = (function () {
     h += '<table class="kv">' + row('Guru', r.teacherName) + row('Tarikh / Hari', Utils.displayDate(r.date) + ' (' + r.day + ')' + (r.week ? ' • Minggu ' + r.week : '')) + row('Masa', r.startTime + ' – ' + r.endTime) +
       row('Subjek', r.subjectName) + row('Kelas', r.className) + row('Tajuk', r.topic) + '</table>';
     h += '<div class="section">Standard & Objektif</div><table class="kv">' + row(RPH_FIELD_LABELS.contentStandard, r.contentStandard) + row(RPH_FIELD_LABELS.learningStandard, r.learningStandard) +
-      row(RPH_FIELD_LABELS.objectives, r.objectives) + row(RPH_FIELD_LABELS.successCriteria, r.successCriteria) + '</table>';
+      row(RPH_FIELD_LABELS.objectives, r.objectives) + '</table>';
     h += '<div class="section">Aktiviti PdP</div><table class="kv">' + row(RPH_FIELD_LABELS.setInduction, r.setInduction) + row(RPH_FIELD_LABELS.activities, r.activities) + row(RPH_FIELD_LABELS.closure, r.closure) + '</table>';
     var ach = r.studentsTotal !== null && r.studentsTotal !== undefined && r.studentsTotal !== '' ? (r.studentsAchieved === null ? '-' : r.studentsAchieved) + ' / ' + r.studentsTotal + ' murid menguasai objektif' + (r.studentsNotAchieved ? '; ' + r.studentsNotAchieved + ' belum menguasai' : '') : '';
     h += '<div class="section">Refleksi</div><table class="kv">' + row('Pencapaian', ach) + row(RPH_FIELD_LABELS.reflection, r.reflection) + row(RPH_FIELD_LABELS.followUp, r.followUp) + '</table>';

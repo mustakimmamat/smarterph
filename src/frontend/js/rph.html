@@ -2,7 +2,7 @@
 /* rph.js – My RPH list (week/month), RPH editor, RPH calendar */
 
 const RPH_SECTIONS = [
-  { title: 'Standard & Objektif', icon: 'target', fields: [['contentStandard', 'Standard Kandungan', 2], ['learningStandard', 'Standard Pembelajaran', 2], ['objectives', 'Objektif Pembelajaran', 3], ['successCriteria', 'Kriteria Kejayaan', 3]] },
+  { title: 'Standard & Objektif', icon: 'target', fields: [['contentStandard', 'Standard Kandungan', 2], ['learningStandard', 'Standard Pembelajaran', 2], ['objectives', 'Objektif Pembelajaran', 3]] },
   { title: 'Aktiviti PdP', icon: 'list-ordered', fields: [['setInduction', 'Set Induksi', 2], ['activities', 'Aktiviti Pengajaran & Pembelajaran', 7], ['closure', 'Penutup', 2]] }
 ];
 const RPH_LABELS = Object.fromEntries(RPH_SECTIONS.flatMap((s) => s.fields.map((f) => [f[0], f[1]])).concat([['topic', 'Tajuk'], ['reflection', 'Refleksi'], ['followUp', 'Tindakan Susulan']]));
@@ -283,7 +283,7 @@ const RphEditor = {
             <div class="field"><label>Kelas <span class="req">*</span></label><select class="select" name="classId" required ${ro ? raw('disabled') : ''}>${UI.options(ms.classes.filter((c) => c.status !== 'INACTIVE' || c.classId === r.classId), 'classId', 'name', r.classId, '— Pilih —')}</select><span class="err">Wajib.</span></div>
             <div class="field"><label>Tajuk${req('topic')}</label><input class="input" name="topic" value="${r.topic || ''}" maxlength="300" ${ro ? raw('readonly') : ''}></div>
           </div>
-          ${P.canEdit ? html`<div id="rpt-box" style="margin-top:14px"></div>` : ''}
+          ${P.canEdit ? html`<div id="dskp-box" style="margin-top:14px"></div><div id="rpt-box" style="margin-top:14px"></div>` : ''}
           ${RPH_SECTIONS.map((s) => html`<div class="section-title">${UI.icon(s.icon)} ${s.title}</div><div class="form-grid">${s.fields.map(fieldHtml)}</div>`)}
           <div class="section-title">${UI.icon('message-square-quote')} Refleksi PdP</div>
           <div class="form-grid cols-3">
@@ -392,6 +392,13 @@ const RphEditor = {
       if (r.rpt !== undefined) { if (r.rpt && r.rpt.entry) rptFill(r.rpt, false); rptShow(r.rpt || null); if (!r.rpt) rptLookup(); }
       else rptLookup();
       form.addEventListener('change', (e) => { if (['date', 'subjectId', 'classId'].includes(e.target.name)) rptLookup(); });
+    }
+    // DSKP dropdowns: Tajuk/Tema → SK → SP for this subject + class form
+    const dskpBox = el.querySelector('#dskp-box');
+    if (dskpBox) {
+      const dskpMount = () => { const d = UI.formData(form); DskpPicker.mount(dskpBox, { subjectId: d.subjectId, classId: d.classId, field: (k) => form[k] }); };
+      dskpMount();
+      form.addEventListener('change', (e) => { if (['subjectId', 'classId'].includes(e.target.name)) dskpMount(); });
     }
     updateCompleteness();
     if (!isNew) setState(r.updatedAt ? 'Disimpan ' + D.showDT(r.updatedAt) : '');
@@ -608,6 +615,7 @@ App.register('rph-day', {
         <div class="card-body">
           ${r.status === 'REVISION_REQUIRED' && r.lastReview ? html`<div class="alert alert-danger" style="margin-bottom:12px">${UI.icon('rotate-ccw')}<div><b>Perlu pembetulan</b> – ${r.lastReview.reviewerName}: ${r.lastReview.comments}</div></div>` : ''}
           ${ro ? html`<div class="alert alert-info" style="margin-bottom:12px">${UI.icon('lock')}<div>Berstatus <b>${(STATUS[r.status] || [r.status])[0]}</b> – tidak boleh disunting${P.canWithdraw ? ' (tarik balik dahulu jika perlu ubah)' : ''}. Refleksi masih boleh dikemas kini.</div></div>` : ''}
+          ${P.canEdit ? html`<div class="dskp-box" style="margin-bottom:10px"></div>` : ''}
           <div class="form-grid"><div class="field full"><label>Tajuk${req('topic')}</label><input class="input" data-f="topic" value="${r.topic || ''}" maxlength="300" ${ro ? raw('readonly') : ''}></div>
             ${RPH_SECTIONS.map((sec) => sec.fields.map((f) => ta(f[0], f[1], Math.min(f[2], 4), f[3])))}</div>
           <details style="margin-top:10px" ${r.reflection ? raw('open') : ''}><summary class="small" style="cursor:pointer;font-weight:600">${UI.icon('message-square-quote')} Refleksi PdP</summary>
@@ -643,6 +651,10 @@ App.register('rph-day', {
     const setState = (t, cls) => { stateEl.innerHTML = html`${UI.icon(cls === 'saving' ? 'loader' : cls === 'error' ? 'alert-circle' : 'check')}<span>${t}</span>`.s; App.icons(stateEl); };
     const cardEl = (id) => el.querySelector(`.day-card[data-id="${id}"]`);
     const collect = (id) => { const o = {}; cardEl(id).querySelectorAll('[data-f]').forEach((f) => { o[f.dataset.f] = f.value; }); if (aiIds.has(id)) o.aiAssisted = true; return o; };
+    el.querySelectorAll('.day-card .dskp-box').forEach((box) => {
+      const c = box.closest('.day-card'), r = byId[c.dataset.id];
+      DskpPicker.mount(box, { subjectId: r.subjectId, classId: r.classId, field: (k) => c.querySelector(`[data-f="${k}"]`) });
+    });
     el.querySelector('#cards').addEventListener('input', (e) => {
       const c = e.target.closest('.day-card'); if (!c || !e.target.dataset.f || e.target.readOnly) return;
       dirty.add(c.dataset.id); setState('Belum disimpan'); c.querySelector('[data-st]').textContent = '• belum disimpan';

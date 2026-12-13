@@ -297,13 +297,14 @@ const App = (() => {
       { id: 'monitoring', label: 'Pemantauan Guru', icon: 'users', perm: 'monitoring.view' }, { id: 'departments', label: 'Pemantauan Bidang', icon: 'building-2', perm: 'monitoring.view' },
       { id: 'panels', label: 'Pemantauan Panitia', icon: 'layers', perm: 'monitoring.view' }, { s: 'Pentadbiran' },
       { id: 'school-calendar', label: 'Takwim Sekolah', icon: 'calendar-range', perm: 'calendar.manage' }, { id: 'announcements', label: 'Pengumuman', icon: 'megaphone', perm: 'announcements.manage' },
+      { id: 'dskp', label: 'DSKP Subjek', icon: 'library', perm: ['admin.masterdata', 'review.rph'] },
       { id: 'reports', label: 'Laporan & Analitik', icon: 'pie-chart', perm: 'reports.view' }, { id: 'review-history', label: 'Sejarah Semakan', icon: 'history', perm: 'review.history' },
       { id: 'approval', label: 'Pengesahan Digital', icon: 'pen-tool', perm: 'approval.sign' }] },
     ADMIN: { label: 'Super Admin', items: [
       { s: 'Pengguna' }, { id: 'users', label: 'Pengurusan Pengguna', icon: 'user-plus', perm: 'admin.users' }, { id: 'roles', label: 'Peranan & Kebenaran', icon: 'shield-check', perm: 'admin.roles' },
       { id: 'reviewers', label: 'Lantikan Penyemak', icon: 'user-check', perm: 'admin.reviewers' }, { s: 'Data Induk' },
       { id: 'admin-timetables', label: 'Jadual Waktu Guru', icon: 'table-2', perm: 'admin.timetables' }, { id: 'master/SUBJECTS', label: 'Subjek & Panitia', icon: 'book-open', perm: 'admin.masterdata' },
-      { id: 'master/CLASSES', label: 'Kelas & Bidang', icon: 'school', perm: 'admin.masterdata' }, { id: 'academic', label: 'Konfigurasi Akademik', icon: 'calendar-cog', perm: ['admin.settings', 'calendar.manage'] },
+      { id: 'master/CLASSES', label: 'Kelas & Bidang', icon: 'school', perm: 'admin.masterdata' }, { id: 'dskp', label: 'DSKP Subjek', icon: 'library', perm: 'admin.masterdata' }, { id: 'academic', label: 'Konfigurasi Akademik', icon: 'calendar-cog', perm: ['admin.settings', 'calendar.manage'] },
       { s: 'Sistem' }, { id: 'settings', label: 'Konfigurasi Sistem', icon: 'settings', perm: 'admin.settings' }, { id: 'ai-config', label: 'Konfigurasi AI', icon: 'bot', perm: 'admin.ai' },
       { id: 'audit', label: 'Jejak Audit', icon: 'scroll-text', perm: 'admin.audit' }, { id: 'database', label: 'Pangkalan Data', icon: 'database', perm: 'admin.database' },
       { id: 'backup', label: 'Sandaran & Pemulihan', icon: 'hard-drive-download', perm: 'admin.backup' }] }

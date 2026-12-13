@@ -153,7 +153,7 @@ var RPT = (function () {
   }
 
   var api = {
-    parseTable: parseTable, parseWeeks: parseWeeks, resolver: resolver, fillFor: fillFor,
+    parseTable: parseTable, parseWeeks: parseWeeks, resolver: resolver, fillFor: fillFor, docxText: docxText,
 
     list: function (p, ctx) {
       var teacher = Auth.requireTeacher(ctx);

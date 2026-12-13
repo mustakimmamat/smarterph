@@ -1,0 +1,203 @@
+<script>
+/* dskp.js – DSKP per subject + form (upload / verify / edit by admin or Ketua Panitia / Bidang)
+ * and DskpPicker: Tajuk/Tema → Standard Kandungan → Standard Pembelajaran dropdowns in the RPH editor. */
+
+App.register('dskp', {
+  title: 'DSKP Subjek', perm: ['admin.masterdata', 'review.rph'], keepPortal: true,
+  async render(el) {
+    const [d, ms] = await Promise.all([App.api('dskp.list'), App.master()]);
+    el.innerHTML = html`<div class="page-head"><div><h1>DSKP Subjek</h1><p>Dokumen Standard Kurikulum dan Pentaksiran mengikut subjek dan tingkatan. Guru memilih Tajuk/Tema, Standard Kandungan dan Standard Pembelajaran daripada senarai ini semasa menulis RPH.</p></div>
+      <div class="page-actions">${d.manageable.length ? html`<button class="btn btn-primary" id="up">${UI.icon('upload')} Muat Naik DSKP</button>` : ''}</div></div>
+      <div class="alert alert-info" style="margin-bottom:16px">${UI.icon('info')}<div>Sistem tidak membekalkan kandungan DSKP – muat naik DSKP rasmi sekolah sekali bagi setiap subjek dan tingkatan. ${d.manageable.length ? 'Anda boleh mengurus DSKP bagi: ' + d.manageable.map((s) => s.name).join(', ') + '.' : 'Hanya Ketua Panitia / Ketua Bidang subjek atau pentadbir boleh memuat naik.'} Jika DSKP belum ada, dropdown dalam RPH menggunakan baris RPT.</div></div>
+      <div class="card"><div id="tbl"></div></div>`;
+    UI.table(el.querySelector('#tbl'), { rows: d.sets, pageSize: 25,
+      columns: [{ key: 'subjectName', label: 'Subjek', render: (r) => html`<b>${r.subjectName}</b><div class="small muted">${r.title}</div>` },
+        { key: 'form', label: 'Tingkatan', render: (r) => 'Tingkatan ' + r.form }, { key: 'itemCount', label: 'Bil. SP' },
+        { key: 'sourceType', label: 'Sumber', render: (r) => r.sourceType || 'Manual' },
+        { key: 'updatedAt', label: 'Dikemas kini', render: (r) => html`${D.showDT(r.updatedAt)}<div class="small muted">${r.updatedByName}</div>` }],
+      onRow: async (r) => { try { dskpEditDialog(await App.api('dskp.get', { setId: r.setId })); } catch (e) { UI.toast(e.message, 'error'); } },
+      empty: UI.empty('Belum ada DSKP', d.manageable.length ? 'Tekan "Muat Naik DSKP" untuk bermula.' : 'Minta Ketua Panitia memuat naik DSKP subjek.', 'library') });
+    const up = el.querySelector('#up');
+    if (up) up.onclick = () => dskpUploadDialog(d.manageable);
+  }
+});
+
+/** Editable SP table. Returns {get()} → items. */
+function dskpRowsEditor(box, items, readOnly) {
+  const rows = items.map((e) => Object.assign({}, e));
+  const ro = readOnly ? raw('readonly') : '';
+  const draw = () => {
+    box.innerHTML = html`<div class="table-wrap"><table class="tbl rpt-tbl"><thead><tr><th>Tema / Tajuk</th><th>Standard Kandungan</th><th>Standard Pembelajaran</th>${readOnly ? '' : html`<th></th>`}</tr></thead><tbody>
+      ${rows.map((e, i) => html`<tr data-i="${i}">
+        <td><input class="input" data-k="theme" value="${e.theme || ''}" placeholder="Tema / Bidang" style="margin-bottom:4px;min-width:150px" ${ro}><input class="input" data-k="topic" value="${e.topic || ''}" placeholder="Tajuk / Unit" ${ro}></td>
+        <td><textarea class="textarea" data-k="contentStandard" rows="2" style="min-width:180px" ${ro}>${e.contentStandard || ''}</textarea></td>
+        <td><textarea class="textarea" data-k="learningStandard" rows="2" style="min-width:240px" ${ro}>${e.learningStandard || ''}</textarea></td>
+        ${readOnly ? '' : html`<td><button class="btn btn-sm btn-ghost" data-rm="${i}" aria-label="Buang baris">${UI.icon('trash-2')}</button></td>`}</tr>`)}</tbody></table></div>
+      ${readOnly ? '' : html`<button class="btn btn-sm" id="dskp-add" style="margin-top:10px">${UI.icon('plus')} Tambah SP</button>`}`;
+    box.querySelectorAll('[data-k]').forEach((inp) => { inp.oninput = () => { rows[+inp.closest('tr').dataset.i][inp.dataset.k] = inp.value; }; });
+    box.querySelectorAll('[data-rm]').forEach((b) => { b.onclick = () => { rows.splice(+b.dataset.rm, 1); draw(); }; });
+    const add = box.querySelector('#dskp-add');
+    if (add) add.onclick = () => { const l = rows[rows.length - 1] || {}; rows.push({ theme: l.theme || '', topic: l.topic || '', contentStandard: l.contentStandard || '', learningStandard: '' }); draw(); };
+    App.icons(box);
+  };
+  draw();
+  return { get: () => rows.map((e) => Object.assign({}, e)) };
+}
+
+function dskpUploadDialog(subjects, preset) {
+  preset = preset || {};
+  const m = UI.modal({ title: 'Muat Naik DSKP', size: 'xl', body: html`<div id="ds1">
+      <div class="form-grid cols-2">
+        <div class="field"><label>Subjek <span class="req">*</span></label><select class="select" id="d-sub">${UI.options(subjects, 'subjectId', 'name', preset.subjectId || '', '— Pilih —')}</select></div>
+        <div class="field"><label>Tingkatan <span class="req">*</span></label><select class="select" id="d-form">${UI.options(RPT_FORMS, 'v', 'l', preset.form || 4)}</select></div>
+      </div>
+      <div class="drop" id="drop" tabindex="0" style="margin-top:12px">${UI.icon('upload-cloud')}<p style="margin-top:8px"><b>Seret fail DSKP ke sini</b> atau klik untuk memilih</p><p class="small">PDF, imej, Word (.docx), Excel atau CSV • maks 10 MB</p><input type="file" id="file" class="hidden" accept="application/pdf,image/png,image/jpeg,image/webp,.docx,.csv,.xlsx,.xls"></div>
+      <div class="alert alert-info" style="margin-top:14px">${UI.icon('info')}<div><b>PDF / imej / Word</b> dibaca oleh AI (DSKP penuh yang panjang – lebih tepat jika dimuat naik bahagian standard sahaja). <b>Excel / CSV</b>: lajur <i>Tema, Tajuk, Standard Kandungan, Standard Pembelajaran</i>; sel kosong mewarisi baris atas. Hasil <b>mesti disemak</b> sebelum disimpan. Menyimpan semula menggantikan DSKP subjek/tingkatan yang sama.</div></div>
+      <div class="row" style="margin-top:10px;gap:8px"><button class="btn btn-sm" id="tpl">${UI.icon('download')} Templat CSV</button><button class="btn btn-sm" id="manual">${UI.icon('table')} Isi secara manual</button></div></div>
+    <div id="ds2" class="hidden"></div>`,
+    footer: html`<button class="btn" data-close>Batal</button><button class="btn btn-primary hidden" data-ok>${UI.icon('save')} Sahkan & Simpan</button>` });
+  const drop = m.el.querySelector('#drop'), input = m.el.querySelector('#file');
+  let result = null, editor = null;
+  const meta = () => ({ subjectId: m.el.querySelector('#d-sub').value, form: m.el.querySelector('#d-form').value });
+  const checkMeta = () => { const x = meta(); if (!x.subjectId) { UI.toast('Pilih subjek dahulu.', 'warning'); return null; } return x; };
+  m.el.querySelector('#tpl').onclick = () => UI.saveBlob(new Blob(['﻿Tema,Tajuk,Standard Kandungan,Standard Pembelajaran\r\nTema 1,1.0 Tajuk,1.1 Standard kandungan,1.1.1 Standard pembelajaran\r\n,,,1.1.2 Standard pembelajaran kedua\r\n,,1.2 Standard kandungan kedua,1.2.1 Standard pembelajaran\r\n'], { type: 'text/csv' }), 'templat-dskp.csv');
+  drop.onclick = () => { if (checkMeta()) input.click(); };
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('drag'); };
+  drop.ondragleave = () => drop.classList.remove('drag');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('drag'); if (e.dataTransfer.files[0] && checkMeta()) handle(e.dataTransfer.files[0]); };
+  input.onchange = () => input.files[0] && handle(input.files[0]);
+  m.el.querySelector('#manual').onclick = () => { if (checkMeta()) { result = { items: [{}] }; verify(); } };
+  async function handle(file) {
+    const x = checkMeta(); if (!x) return;
+    const ai = file.type === 'application/pdf' || file.type.indexOf('image/') === 0 || file.name.toLowerCase().endsWith('.docx');
+    drop.innerHTML = html`<div class="spinner" style="margin:0 auto"></div><p style="margin-top:10px">Memproses <b>${file.name}</b>… ${ai ? 'AI sedang membaca DSKP (sehingga 60 saat).' : ''}</p>`.s;
+    try { result = await App.api('dskp.upload', Object.assign({ file: await UI.readFile(file) }, x)); verify(); }
+    catch (err) {
+      drop.innerHTML = html`${UI.icon('alert-triangle')}<p style="margin-top:8px;color:var(--danger)">${err.message}</p><p class="small">Klik untuk cuba fail lain.</p>`.s; App.icons(drop);
+      drop.appendChild(input);
+    }
+  }
+  function verify() {
+    m.el.querySelector('#ds1').classList.add('hidden');
+    const s2 = m.el.querySelector('#ds2'); s2.classList.remove('hidden');
+    const x = meta();
+    s2.innerHTML = html`<div class="alert ${result.fileName ? 'alert-success' : 'alert-info'}" style="margin-bottom:12px">${UI.icon(result.fileName ? 'check-circle-2' : 'table')}<div>${result.fileName ? html`${result.items.length} Standard Pembelajaran dibaca daripada <b>${result.fileName}</b>${result.aiUsed ? ' oleh AI' : ''}. Semak dan betulkan sebelum menyimpan.` : 'Isi Standard Kandungan dan Standard Pembelajaran.'} ${App.lookup(subjects, 'subjectId', x.subjectId)} • Tingkatan ${x.form}</div></div><div id="rows"></div>`;
+    editor = dskpRowsEditor(s2.querySelector('#rows'), result.items, false);
+    m.el.querySelector('[data-ok]').classList.remove('hidden');
+    App.icons(s2);
+  }
+  m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+    try {
+      const r = await App.api('dskp.save', Object.assign(meta(), { items: editor.get(), fileId: result.fileId || '', fileName: result.fileName || '', sourceType: result.sourceType || '' }));
+      m.close(); DskpPicker.clear(); UI.toast(`DSKP disimpan (${r.items.length} SP).`, 'success'); App.route();
+    } catch (err) { UI.toast(err.message, 'error', 6000); }
+  });
+}
+
+function dskpEditDialog(r) {
+  const can = r.canManage;
+  const m = UI.modal({ title: `DSKP ${r.subjectName} • Tingkatan ${r.form}`, size: 'xl', body: html`<p class="muted" style="margin-bottom:10px">${can ? 'Sunting dan simpan. Teks yang sudah ditulis dalam RPH tidak berubah.' : 'Baca sahaja.'}${r.fileName ? ' Fail asal: ' + r.fileName + '.' : ''}</p><div id="rows"></div>`,
+    footer: html`${can ? html`<button class="btn btn-danger" data-del style="margin-right:auto">${UI.icon('trash-2')} Padam DSKP</button>` : ''}<button class="btn" data-close>Tutup</button>${can ? html`<button class="btn btn-primary" data-ok>${UI.icon('save')} Simpan</button>` : ''}` });
+  const ed = dskpRowsEditor(m.el.querySelector('#rows'), r.items, !can);
+  if (!can) return;
+  m.el.querySelector('[data-ok]').onclick = (e) => UI.busy(e.currentTarget, async () => {
+    try { const res = await App.api('dskp.save', { subjectId: r.subjectId, form: r.form, title: r.title, items: ed.get() }); m.close(); DskpPicker.clear(); UI.toast(`DSKP disimpan (${res.items.length} SP).`, 'success'); App.route(); }
+    catch (err) { UI.toast(err.message, 'error', 6000); }
+  });
+  m.el.querySelector('[data-del]').onclick = async () => {
+    if (!(await UI.confirm({ title: 'Padam DSKP', message: 'Padam DSKP ini? Kandungan yang sudah ditulis dalam RPH tidak terjejas.', confirmText: 'Padam', danger: true }))) return;
+    try { await App.api('dskp.remove', { setId: r.setId }); m.close(); DskpPicker.clear(); UI.toast('DSKP dipadam.', 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+  };
+}
+
+/**
+ * Three dependent dropdowns that write into RPH fields.
+ * DskpPicker.mount(box, {subjectId, classId, field: (key) => inputElement})
+ *   Tajuk/Tema → replaces Tajuk; Standard Kandungan → replaces SK; Standard Pembelajaran → adds the SP (or all SP of the SK).
+ * Writes dispatch 'input' so the editor's dirty/autosave logic sees the change; the selects themselves do not.
+ */
+const DskpPicker = (() => {
+  const cache = new Map();
+  const load = (subjectId, classId) => {
+    const k = subjectId + '|' + classId;
+    if (!cache.has(k)) cache.set(k, App.api('dskp.options', { subjectId, classId }).catch((e) => { cache.delete(k); throw e; }));
+    return cache.get(k);
+  };
+  const short = (t, n) => (t.length > n ? t.slice(0, n - 1) + '…' : t);
+  // options grouped by Tema (optgroup) so long theme names do not hide the Tajuk
+  const topicOptions = (topics) => {
+    const groups = [];
+    topics.forEach((t, i) => { const g = groups[groups.length - 1]; if (g && g.theme === t.theme) g.items.push(i); else groups.push({ theme: t.theme, items: [i] }); });
+    const opt = (i) => html`<option value="${i}" title="${[topics[i].theme, topics[i].topic].filter(Boolean).join(' – ')}">${short(topics[i].topic || topics[i].theme || '(Tanpa tajuk)', 90)}</option>`;
+    return groups.map((g) => (g.theme && topics[g.items[0]].topic ? html`<optgroup label="${short(g.theme, 90)}">${g.items.map(opt)}</optgroup>` : g.items.map(opt)));
+  };
+
+  async function mount(box, o) {
+    if (!box) return;
+    if (!o.subjectId || !o.classId) { box.innerHTML = ''; return; }
+    box.innerHTML = html`<div class="small muted">${UI.icon('loader')} Memuat DSKP…</div>`.s;
+    let d;
+    try { d = await load(o.subjectId, o.classId); } catch (e) { box.innerHTML = ''; return; }
+    if (!d.topics.length) {
+      box.innerHTML = html`<div class="small muted dskp-none">${UI.icon('library')} DSKP belum dimuat naik bagi <b>${d.subjectName}</b>${d.form ? ' Tingkatan ' + d.form : ''}${d.canManage ? html` – <a href="#/dskp">muat naik DSKP</a>` : ' – maklumkan Ketua Panitia'}.</div>`.s;
+      App.icons(box); return;
+    }
+    box.innerHTML = html`<div class="dskp-picker">
+      <div class="dskp-head small">${UI.icon('library')} <b>Pilih daripada ${d.source === 'DSKP' ? 'DSKP' : 'RPT'}</b> <span class="muted">${d.subjectName} Tingkatan ${d.form}${d.source === 'RPT' ? ' • DSKP belum dimuat naik, senarai diambil daripada RPT' : ''}</span></div>
+      <div class="form-grid cols-3" style="margin-top:6px">
+        <div class="field"><label class="small">Tajuk / Tema</label><select class="select" data-dk="t"><option value="">— Pilih tajuk —</option>${topicOptions(d.topics)}</select></div>
+        <div class="field"><label class="small">Standard Kandungan</label><select class="select" data-dk="k" disabled><option value="">— Pilih tajuk dahulu —</option></select></div>
+        <div class="field"><label class="small">Standard Pembelajaran</label><select class="select" data-dk="p" disabled><option value="">— Pilih SK dahulu —</option></select></div>
+      </div></div>`;
+    App.icons(box);
+    const selT = box.querySelector('[data-dk=t]'), selK = box.querySelector('[data-dk=k]'), selP = box.querySelector('[data-dk=p]');
+    box.querySelectorAll('select').forEach((s) => s.addEventListener('input', (e) => e.stopPropagation()));
+    const put = (key, v) => {
+      const f = o.field(key);
+      if (!f || f.readOnly || f.disabled || f.value === v) return;
+      f.value = v; f.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const fillK = (t) => {
+      selK.innerHTML = html`<option value="">— Pilih SK —</option>${t.sks.map((k, i) => html`<option value="${i}">${short(k.sk, 110)}</option>`)}`.s;
+      selK.disabled = false; selP.innerHTML = html`<option value="">— Pilih SK dahulu —</option>`.s; selP.disabled = true;
+    };
+    const fillP = (k) => {
+      selP.innerHTML = html`<option value="">— Pilih SP —</option>${k.sps.length > 1 ? html`<option value="*">Semua SP (${k.sps.length})</option>` : ''}${k.sps.map((p, i) => html`<option value="${i}">${short(p, 110)}</option>`)}`.s;
+      selP.disabled = !k.sps.length;
+    };
+    selT.onchange = () => {
+      const t = d.topics[selT.value];
+      if (!t) { selK.disabled = selP.disabled = true; return; }
+      put('topic', t.topic || t.theme);
+      fillK(t);
+      if (t.sks.length === 1) { selK.value = '0'; selK.onchange(); }
+    };
+    selK.onchange = () => {
+      const t = d.topics[selT.value], k = t && t.sks[selK.value];
+      if (!k) return;
+      put('contentStandard', k.sk);
+      const f = o.field('learningStandard');
+      if (f && f.value.trim() && !k.sps.some((p) => f.value.includes(p))) put('learningStandard', '');
+      fillP(k);
+    };
+    selP.onchange = () => {
+      const t = d.topics[selT.value], k = t && t.sks[selK.value];
+      if (!k || selP.value === '') return;
+      if (selP.value === '*') { put('learningStandard', k.sps.join('\n')); return; }
+      const sp = k.sps[selP.value], f = o.field('learningStandard');
+      const cur = f ? f.value.trim() : '';
+      if (!cur.includes(sp)) put('learningStandard', cur ? cur + '\n' + sp : sp);
+    };
+    // pre-select the current Tajuk / SK when they match
+    const cur = (key) => { const f = o.field(key); return f ? f.value.trim() : ''; };
+    const ti = d.topics.findIndex((t) => cur('topic') && (t.topic === cur('topic') || t.theme === cur('topic')));
+    if (ti > -1) {
+      selT.value = String(ti); fillK(d.topics[ti]);
+      const ki = d.topics[ti].sks.findIndex((k) => k.sk === cur('contentStandard'));
+      if (ki > -1) { selK.value = String(ki); fillP(d.topics[ti].sks[ki]); }
+    }
+  }
+  return { mount, clear: () => cache.clear() };
+})();
+//# sourceURL=erph-dskp.js
+</script>

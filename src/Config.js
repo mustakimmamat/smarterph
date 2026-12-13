@@ -121,7 +121,7 @@ var DEFAULT_SETTINGS = [
     ['12:50', '13:20'], ['13:20', '13:50'], ['14:00', '14:30'], ['14:30', '15:00']
   ]), 'json', 'academic', 'Waktu PdP (mula, tamat)'],
   ['rph.deadlineDaysAfter', '0', 'number', 'rph', 'RPH dikira "tidak dihantar" jika belum dihantar N hari selepas tarikh PdP'],
-  ['rph.requiredFields', 'topic,contentStandard,learningStandard,objectives,successCriteria,activities', 'string', 'rph', 'Medan wajib sebelum hantar'],
+  ['rph.requiredFields', 'topic,contentStandard,learningStandard,objectives,activities', 'string', 'rph', 'Medan wajib sebelum hantar'],
   ['rph.autoSaveSeconds', '30', 'number', 'rph', 'Selang auto-simpan (saat)'],
   ['rph.allowSubmitFutureDays', '14', 'number', 'rph', 'Had hari hadapan RPH boleh dihantar'],
   ['ai.enabled', 'true', 'boolean', 'ai', 'Aktifkan ciri AI'],
@@ -129,7 +129,7 @@ var DEFAULT_SETTINGS = [
   ['ai.temperature', '0.6', 'number', 'ai', 'Temperature'],
   ['ai.maxOutputTokens', '8192', 'number', 'ai', 'Had token output'],
   ['ai.dailyLimitPerUser', '60', 'number', 'ai', 'Had permintaan AI sehari bagi setiap pengguna'],
-  ['ai.features', JSON.stringify({ rph: true, reflection: true, quality: true, chat: true, timetable: true, rpt: true }), 'json', 'ai', 'Ciri AI aktif'],
+  ['ai.features', JSON.stringify({ rph: true, reflection: true, quality: true, chat: true, timetable: true, rpt: true, dskp: true }), 'json', 'ai', 'Ciri AI aktif'],
   ['ai.systemPrompt', 'Anda ialah pembantu pedagogi untuk guru sekolah menengah di Malaysia (KSSM). Gunakan Bahasa Melayu Malaysia yang standard, profesional dan ringkas. Patuhi DSKP KSSM, elemen PAK21, KBAT dan EMK. Jangan reka fakta, data murid atau peristiwa yang tidak diberikan.', 'string', 'ai', 'Arahan sistem AI'],
   ['notifications.emailEnabled', 'false', 'boolean', 'notifications', 'Hantar e-mel notifikasi'],
   ['notifications.reminderEnabled', 'true', 'boolean', 'notifications', 'Peringatan RPH harian'],
@@ -256,6 +256,12 @@ var SCHEMA = {
     col_('entryId', 'id'), col_('rptId', 'string', { required: true, fk: 'RPT_DOCUMENTS' }),
     col_('weekFrom', 'number', R_), col_('weekTo', 'number', R_), col_('theme', 'text'), col_('topic', 'text'),
     col_('contentStandard', 'text'), col_('learningStandard', 'text'), col_('notes', 'text'), col_('createdAt', 'datetime')] },
+  DSKP_SETS: { pk: 'setId', prefix: 'DSK', columns: [
+    col_('setId', 'id'), col_('subjectId', 'string', { required: true, fk: 'SUBJECTS' }), col_('form', 'number', R_),
+    col_('title'), col_('fileId'), col_('fileName'), col_('sourceType'), col_('itemCount', 'number'), col_('updatedBy')].concat(TS_) },
+  DSKP_ITEMS: { pk: 'itemId', prefix: 'DSI', columns: [
+    col_('itemId', 'id'), col_('setId', 'string', { required: true, fk: 'DSKP_SETS' }), col_('theme', 'text'), col_('topic', 'text'),
+    col_('contentStandard', 'text', R_), col_('learningStandard', 'text'), col_('seq', 'number'), col_('createdAt', 'datetime')] },
   TEACHING_MATERIALS: { pk: 'materialId', prefix: 'MAT', columns: [
     col_('materialId', 'id'), col_('teacherId', 'string', { required: true, fk: 'TEACHERS' }),
     col_('title', 'string', R_), col_('description', 'text'), col_('subjectId', 'string', { fk: 'SUBJECTS' }),
@@ -279,15 +285,16 @@ var SCHEMA = {
 
 /** RPH fields editable by the teacher, with max lengths. */
 var RPH_EDITABLE_FIELDS = {
-  topic: 300, contentStandard: 2000, learningStandard: 2000, objectives: 2000, successCriteria: 2000,
+  topic: 300, contentStandard: 2000, learningStandard: 2000, objectives: 2000,
   setInduction: 3000, activities: 6000, closure: 3000, reflection: 3000, followUp: 2000
 };
 /**
- * Fields of the former "Elemen, Bahan & Pentaksiran" section. They are no longer part of the RPH
+ * Fields of the former "Elemen, Bahan & Pentaksiran" section, and "Kriteria Kejayaan" (successCriteria).
+ * They are no longer part of the RPH
  * template (not shown, edited, printed, generated or required). The sheet columns are kept so data in
  * older records is not destroyed.
  */
-var RPH_RETIRED_FIELDS = ['materials', 'strategies', 'pak21', 'kbat', 'emk', 'assessment', 'differentiation'];
+var RPH_RETIRED_FIELDS = ['materials', 'strategies', 'pak21', 'kbat', 'emk', 'assessment', 'differentiation', 'successCriteria'];
 
 var RPH_FIELD_LABELS = {
   topic: 'Tajuk', contentStandard: 'Standard Kandungan', learningStandard: 'Standard Pembelajaran',

@@ -10,7 +10,7 @@ Record the result (✅ / ❌ + note), the tester and the date for every Part B a
 
 ## Part A – Automated tests (run before every deployment)
 
-### A1. Backend tests: `npm test` (231 tests, all passing at the time of writing)
+### A1. Backend tests: `npm test` (240 tests, all passing at the time of writing)
 
 These run the **real** `src/*.js` code inside a Google Apps Script emulator (`tests/gas-mocks.js`), which provides in-memory Sheets, Drive, Properties, Cache, Lock, UrlFetch (Gemini mocked), Utilities and Session. Files are loaded in reverse order to prove the code does not depend on load order.
 
@@ -35,8 +35,11 @@ These run the **real** `src/*.js` code inside a Google Apps Script emulator (`te
 | Phase 6 · Settings, audit & administration | 6 | Validation, secret redaction, triggers |
 | Phase 6 · Backup & recovery | 3 | Confirmation, safety backup, protected tables never restored |
 | Phase 6 · Security hardening | 6 | Unknown actions, privilege escalation attempts, generic server errors |
+| Phase 12 · Kriteria Kejayaan removed | 1 | Not required, filtered from old settings, ignored on save |
+| Phase 12 · DSKP upload and management | 5 | CSV parsing (merged cells, multi-line SP), server-side Ketua Panitia / admin check, validation, replace on re-save, AI PDF read + feature toggle |
+| Phase 12 · DSKP dropdown options | 3 | Tajuk → SK → SP tree, RPT fallback with SP matched to SK by code, `rph.own` required, delete |
 
-### A2. Browser UI smoke test: `npm run ui-test` (107 checks)
+### A2. Browser UI smoke test: `npm run ui-test` (120 checks)
 
 This starts the local dev server with a **demo** dataset and simulated AI, then uses Playwright and Chromium to check the following:
 
@@ -56,8 +59,8 @@ They do not exercise real Google services: PDF rendering, Drive storage, the Exc
 | # | Check | Expected |
 |---|---|---|
 | B1 | Open the `/exec` URL on a fresh deployment | The first-run setup screen appears. After setup it never appears again. |
-| B2 | `initializeDatabase` execution log | 22 sheets created. Running it again creates 0 and changes no data. |
-| B3 | Drive | The `SMART eRPH AI - SM Sains Setiu` folder and its 6 subfolders exist and are owned by the owner account. |
+| B2 | `initializeDatabase` execution log | 26 sheets created. Running it again creates 0 and changes no data. |
+| B3 | Drive | The `SMART eRPH AI - SM Sains Setiu` folder and its 8 subfolders exist and are owned by the owner account. |
 | B4 | Google sign-in with a registered domain account | Logs in directly. An unregistered account sees "tidak berdaftar". |
 | B5 | Password login, wrong password 5 times | The 6th attempt within 15 minutes is blocked. |
 | B6 | Teacher opens the spreadsheet URL directly | **Access denied.** The sheet is not shared. |

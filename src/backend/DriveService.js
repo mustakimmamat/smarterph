@@ -5,7 +5,7 @@
  * Folder layout:  <ROOT>/Timetables, Materials, Signatures, Reports, Backups, Logos
  */
 var Files = (function () {
-  var FOLDERS = ['Timetables', 'Materials', 'Signatures', 'Reports', 'Backups', 'Logos', 'RPT'];
+  var FOLDERS = ['Timetables', 'Materials', 'Signatures', 'Reports', 'Backups', 'Logos', 'RPT', 'DSKP'];
   var ALLOWED = {
     image: ['image/png', 'image/jpeg', 'image/webp', 'image/gif'],
     timetable: ['image/png', 'image/jpeg', 'image/webp', 'application/pdf', 'text/csv', 'application/vnd.ms-excel',

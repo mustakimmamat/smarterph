@@ -25,9 +25,9 @@ const ACCOUNTS = {
 };
 const PAGES = {
   guru: ['dashboard', 'rph', 'rph-day', 'rph-calendar', 'timetable', 'rpt', 'ai', 'ai?t=refl', 'ai?t=quality', 'ai?t=chat', 'reflection', 'materials', 'calendar', 'my-reports', 'notifications', 'profile'],
-  kp: ['m-dashboard', 'review', 'monitoring', 'departments', 'panels', 'review-history', 'approval', 'reports', 'reports?type=COMPLIANCE', 'reports?type=MISSING', 'reports?type=REVIEW', 'reports?type=PANEL'],
+  kp: ['m-dashboard', 'review', 'monitoring', 'departments', 'panels', 'review-history', 'approval', 'dskp', 'reports', 'reports?type=COMPLIANCE', 'reports?type=MISSING', 'reports?type=REVIEW', 'reports?type=PANEL'],
   pk: ['m-dashboard', 'school-calendar', 'announcements', 'reports?type=MONTHLY_SCHOOL', 'reports?type=DEPARTMENT', 'monitoring'],
-  admin: ['users', 'roles', 'reviewers', 'admin-timetables', 'master/SUBJECTS', 'master/CLASSES', 'master/DEPARTMENTS', 'master/SUBJECT_PANELS', 'academic', 'settings', 'ai-config', 'audit', 'database', 'backup']
+  admin: ['users', 'roles', 'reviewers', 'admin-timetables', 'master/SUBJECTS', 'master/CLASSES', 'dskp', 'master/DEPARTMENTS', 'master/SUBJECT_PANELS', 'academic', 'settings', 'ai-config', 'audit', 'database', 'backup']
 };
 
 let failures = 0, passes = 0;
@@ -280,6 +280,66 @@ async function visit(page, errors, route, label) {
       await page.waitForFunction(() => /Minggu 43/.test((document.querySelector('#weeks') || {}).innerText || ''), null, { timeout: 8000 }).catch(() => {});
       /Minggu 1[\s\S]*Minggu 43/.test(await page.$eval('#weeks', (e) => e.innerText).catch(() => '')) ? ok('academic config lists Minggu 1 … 43') : fail('academic week list', 'missing');
       await page.$eval('#weeks', (e) => e.scrollIntoView()); await page.screenshot({ path: path.join(SHOTS, 'academic-weeks-desktop.png') });
+    }
+
+    /* ---------- workflow: KP uploads DSKP → teacher picks Tajuk / SK / SP from dropdowns ---------- */
+    console.log('\n[workflow] KP: DSKP upload → guru: DSKP dropdowns in RPH');
+    {
+      await login(page, ACCOUNTS.kp);
+      errors.length = 0;
+      await page.evaluate(() => { location.hash = '#/dskp'; }); await waitIdle(page);
+      (await page.$('#sidebar a[href="#/dskp"]')) ? ok('KP sees "DSKP Subjek" in the menu') : fail('DSKP nav item', 'missing');
+      await page.click('#up');
+      await page.waitForSelector('.modal #d-sub');
+      const subs = await page.$$eval('.modal #d-sub option', (os) => os.filter((o) => o.value).map((o) => o.textContent));
+      subs.length === 1 && subs[0] === 'Fizik' ? ok('KP Fizik can only choose Fizik') : fail('KP subject list', subs.join(','));
+      await page.selectOption('.modal #d-sub', { label: 'Fizik' }); await page.selectOption('.modal #d-form', '4');
+      await page.setInputFiles('.modal #file', { name: 'DSKP-Fizik-T4.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 demo') });
+      const rows = await page.waitForSelector('.modal .rpt-tbl tbody tr', { timeout: 20000 }).then(() => page.$$eval('.modal .rpt-tbl tbody tr', (r) => r.length)).catch(() => 0);
+      rows === 5 ? ok('AI read 5 SP for verification') : fail('DSKP rows for verification', rows + ' rows');
+      await page.waitForTimeout(400); await page.screenshot({ path: path.join(SHOTS, 'dskp-verify-desktop.png') });
+      await page.click('.modal [data-ok]');
+      const t = await page.waitForSelector('.toast', { timeout: 10000 }).then((e) => e.innerText()).catch(() => '');
+      /DSKP disimpan/.test(t) ? ok('DSKP saved: ' + t.trim()) : fail('DSKP saved', t || 'no toast');
+      await waitIdle(page);
+      (await page.$$eval('#tbl tbody tr', (r) => r.length).catch(() => 0)) === 1 ? ok('DSKP listed') : fail('DSKP listed', 'not in table');
+      await page.screenshot({ path: path.join(SHOTS, 'dskp-desktop.png') });
+      if (errors.length) fail('DSKP upload errors', errors.join(' | '));
+
+      await login(page, ACCOUNTS.guru);
+      errors.length = 0;
+      await page.evaluate(() => { location.hash = '#/rph'; }); await waitIdle(page);
+      const target = await page.$$eval('#view tbody tr.clickable', (trs) => trs.findIndex((tr) => /Fizik/.test(tr.innerText) && /4 (Al-Biruni|Ibnu Sina)/.test(tr.innerText) && /Belum diisi|Draf/.test(tr.innerText)));
+      if (target < 0) fail('editable Fizik form-4 RPH', 'none in list');
+      else {
+        await (await page.$$('#view tbody tr.clickable'))[target].click();
+        await page.waitForSelector('#rph-form', { timeout: 10000 }); await waitIdle(page);
+        const sel = await page.waitForSelector('#dskp-box select[data-dk="t"]', { timeout: 8000 }).catch(() => null);
+        if (!sel) fail('DSKP dropdowns in editor', await page.$eval('#dskp-box', (e) => e.innerText).catch(() => 'no box'));
+        else {
+          const opts = await page.$$eval('#dskp-box select[data-dk="t"] option', (os) => os.map((o) => o.textContent));
+          opts.length === 3 ? ok('Tajuk dropdown lists 2 topics from DSKP') : fail('Tajuk options', opts.join(' | '));
+          await page.selectOption('#dskp-box select[data-dk="t"]', '1');
+          await page.waitForTimeout(200);
+          const v = await page.evaluate(() => ({ topic: document.querySelector('form [name=topic]').value, sk: document.querySelector('form [name=contentStandard]').value }));
+          /6\.0 Cahaya/.test(v.topic) && v.sk === '6.1 Pembiasan Cahaya' ? ok('Tajuk + single SK written into RPH') : fail('Tajuk/SK written', JSON.stringify(v));
+          await page.selectOption('#dskp-box select[data-dk="p"]', '0');
+          const sp = await page.$eval('form [name=learningStandard]', (e) => e.value);
+          sp === '6.1.1 Menerangkan pembiasan cahaya' ? ok('SP written into RPH') : fail('SP written', sp);
+          /Belum disimpan/.test(await page.$eval('#save-state', (e) => e.innerText)) ? ok('choice marks the RPH unsaved (autosave picks it up)') : fail('dirty after DSKP choice', 'not dirty');
+          await page.$eval('#dskp-box', (e) => e.scrollIntoView({ block: 'center' })); await page.waitForTimeout(300);
+          await page.screenshot({ path: path.join(SHOTS, 'rph-editor-dskp-desktop.png') });
+          await page.click('#btn-save'); await page.waitForTimeout(800);
+          const date = await page.$eval('form [name=date]', (e) => e.value);
+          await page.evaluate((d) => { location.hash = '#/rph-day/' + d; }, date); await waitIdle(page);
+          const n = await page.waitForSelector('.day-card .dskp-picker', { timeout: 8000 }).then(() => page.$$eval('.day-card .dskp-picker', (x) => x.length)).catch(() => 0);
+          n ? ok('daily page cards show DSKP dropdowns (' + n + ')') : fail('daily DSKP dropdowns', 'none');
+          const none = await page.$$eval('.day-card .dskp-none', (x) => x.map((e) => e.innerText)).catch(() => []);
+          none.every((t) => /DSKP belum dimuat naik/.test(t)) ? ok('subjects without DSKP say so (' + none.length + ')') : fail('no-DSKP note', none.join(' | '));
+          await page.screenshot({ path: path.join(SHOTS, 'rph-day-dskp-desktop.png') });
+        }
+      }
+      if (errors.length) fail('DSKP picker errors', errors.join(' | '));
     }
 
     /* ---------- workflow: teacher self-registration → admin approval → login ---------- */

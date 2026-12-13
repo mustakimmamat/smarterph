@@ -60,7 +60,7 @@ function seed(env) {
       const roll = r();
       if (roll < 0.15) return; // leave missing
       const code = sub[Object.keys(sub).find((k) => sub[k].subjectId === x.subjectId)].code;
-      ok(call('rph.save', { rphId: x.rphId, data: { topic: topics[code], contentStandard: '1.1 Standard kandungan contoh', learningStandard: '1.1.1 Standard pembelajaran contoh', objectives: '1. Pada akhir PdP, murid dapat menerangkan konsep utama.', successCriteria: '1. Murid boleh memberi dua contoh.', activities: 'Langkah 1: Perbincangan berkumpulan.\nLangkah 2: Pembentangan.', assessment: 'Lembaran kerja', pak21: '• Think-Pair-Share' } }, tok[email]), 'save');
+      ok(call('rph.save', { rphId: x.rphId, data: { topic: topics[code], contentStandard: '1.1 Standard kandungan contoh', learningStandard: '1.1.1 Standard pembelajaran contoh', objectives: '1. Pada akhir PdP, murid dapat menerangkan konsep utama.', activities: 'Langkah 1: Perbincangan berkumpulan.\nLangkah 2: Pembentangan.', assessment: 'Lembaran kerja', pak21: '• Think-Pair-Share' } }, tok[email]), 'save');
       if (roll < 0.25) return; // draft
       ok(call('rph.submit', { rphId: x.rphId }, tok[email]), 'submit');
     });

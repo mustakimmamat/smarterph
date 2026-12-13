@@ -214,7 +214,7 @@ PK: `rphId` (ID prefix `RPH`)
 | contentStandard | text |  |
 | learningStandard | text |  |
 | objectives | text |  |
-| successCriteria | text |  |
+| successCriteria | text | Retired from the template (kept for older records) |
 | setInduction | text |  |
 | activities | text |  |
 | closure | text |  |
@@ -430,3 +430,32 @@ PK: `assignmentId` (ID prefix `RVA`)
 | createdBy | string |  |
 | createdAt | datetime |  |
 
+### DSKP_SETS
+
+One DSKP per subject + form (tingkatan). Saving again for the same subject/form replaces its rows. Managed by the Super Admin (`admin.masterdata`) or the subject's Ketua Panitia / Ketua Bidang.
+
+| Column | Type | Notes |
+|---|---|---|
+| setId | id | prefix `DSK` |
+| subjectId | string | required, FK → SUBJECTS |
+| form | number | required, 1–6 |
+| title | string |  |
+| fileId / fileName / sourceType | string | Original upload in the Drive folder `DSKP` (CSV, XLSX, PDF, IMAGE, DOCX) |
+| itemCount | number | number of Standard Pembelajaran |
+| updatedBy | string | userId |
+| createdAt / updatedAt | datetime |  |
+
+### DSKP_ITEMS
+
+One row per Standard Pembelajaran; feeds the Tajuk / SK / SP dropdowns in the RPH editor.
+
+| Column | Type | Notes |
+|---|---|---|
+| itemId | id | prefix `DSI` |
+| setId | string | required, FK → DSKP_SETS |
+| theme | text | Tema / Bidang |
+| topic | text | Tajuk / Unit |
+| contentStandard | text | required |
+| learningStandard | text |  |
+| seq | number | original order |
+| createdAt | datetime |  |

@@ -6,9 +6,9 @@ const { setupSchool } = require('./fixtures');
 
 suite('Phase 1 · Database initialisation', () => {
   const env = loadBackend();
-  test('creates all 24 sheets with headers', () => {
+  test('creates all 26 sheets with headers', () => {
     const r = env.ctx.initializeDatabase();
-    eq(r.sheetsCreated.length, 24);
+    eq(r.sheetsCreated.length, 26);
     const users = env.ss.getSheetByName('USERS');
     ok(users.data[0].includes('email') && users.data[0].includes('passwordHash'));
   });

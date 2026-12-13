@@ -27,7 +27,7 @@ A daily lesson plan (Rancangan Pengajaran Harian, RPH) management system for SM 
 | Teacher portal (dashboard, RPH, RPH calendar, timetable, AI, reflection, materials, calendar, reports, notifications, profile) | ✅ | |
 | Management portal (dashboard with 7 charts, review, teacher/department/panel monitoring, calendar, announcements, reports, review history, digital approval) | ✅ | |
 | Super Admin portal (users and CSV import, roles, reviewer assignments, timetables, master data, academic config, system config, AI config, audit, database, backup) | ✅ | |
-| RPH editor: template without the "Elemen, Bahan & Pentaksiran" section, validation, autosave, versions/restore, copy, submit/resubmit, print | ✅ | |
+| RPH editor: template without the "Elemen, Bahan & Pentaksiran" section and without *Kriteria Kejayaan* (old values stay in the sheet), validation, autosave, versions/restore, copy, submit/resubmit, print | ✅ | |
 | Daily RPH page (*RPH Harian*): every class of one day on one page – edit, save, AI-generate all classes in one request, submit and print/PDF together | ✅ / 🔌 | AI needs a Gemini key (tested with mocked responses); PDF needs the live server. |
 | Managers who also teach (e.g. Super Admin): their RPH appear in review lists, dashboards and reports (marked "Anda") and are approved by another reviewer – never by themselves | ✅ | |
 | Weekly RPH: generate a week from the timetable; submit a whole week (e.g. Sunday–Thursday) or a selection in one go, with a check of what is ready; withdraw a submitted RPH (before review starts) to edit or delete it; bulk delete | ✅ | Reviewers get one notification per batch. Review history is never deleted. |
@@ -36,6 +36,7 @@ A daily lesson plan (Rancangan Pengajaran Harian, RPH) management system for SM 
 | Timetable: manual entry, conflict detection, CSV upload (list and grid layouts) with a verification step | ✅ | |
 | School weeks (**Minggu 1 … 43**): numbered from the date of week 1 set in *Konfigurasi Akademik*; weeks that are entirely *Cuti Sekolah* in the school calendar are not numbered; shown in the RPH list (with a week picker), editor, daily page, review queue and printouts | ✅ | Settings `academic.week1Start` (empty until the admin sets it) and `academic.totalWeeks` (default 43). |
 | **RPT** (*RPT Saya*): upload the yearly plan per subject + form; PDF / image / Word read by Gemini, Excel / CSV parsed directly; the teacher verifies and edits the week rows before saving; then the Tajuk, Standard Kandungan and Standard Pembelajaran of each RPH are filled from the row of its school week | ✅ / 🔌 | Only **empty** fields are filled (when RPH are generated, when the RPT is saved, and when the editor opens); the teacher can edit them, and *Isi semula dari RPT* re-applies. A colleague's RPT for the same subject/form/session is used when the teacher has none (read-only). AI reading is tested with mocked Gemini responses; Word files need the Drive advanced service. |
+| **DSKP dropdowns** in the RPH editor and the daily page: the teacher picks *Tajuk / Tema* → *Standard Kandungan* → *Standard Pembelajaran* (one SP, or all SP of the SK) for the subject and the class's form; the choice is written into the RPH fields and stays editable | ✅ / 🔌 | The school loads each DSKP once per subject + form in *DSKP Subjek* (Super Admin, or the subject's Ketua Panitia / Ketua Bidang – checked on the server). Excel / CSV parsed directly; PDF / image / Word read by Gemini (tested with mocked responses only) and verified before saving. **No DSKP content is bundled.** Until a DSKP is loaded, the dropdowns use the school's RPT rows, or show "DSKP belum dimuat naik". |
 | Timetable: Excel upload | 🔌 | Needs the **Drive advanced service (v3)**, already declared in `appsscript.json`. |
 | Timetable: image/PDF extraction (Gemini vision) with human verification | 🔌 | Needs a Gemini API key. Parsing and validation are tested with mocked responses. |
 | Automatic RPH generation that skips holidays and no-PdP days, with no duplicates; any week or month, including past ones (a teacher's first timetable also covers earlier dates) | ✅ | If nothing can be generated, the reason is shown (empty timetable, no school days, timetable not yet in force). |
@@ -113,7 +114,7 @@ npm install
 ```
 
 ```bash
-npm test                 # 231 backend tests (all 11 phases) in the GAS emulator
+npm test                 # 240 backend tests (all 12 phases) in the GAS emulator
 npm run dashboard        # live testing & performance audit dashboard → http://localhost:4173 (docs/TEST_DASHBOARD.md)
 ```
 

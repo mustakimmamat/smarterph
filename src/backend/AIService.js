@@ -172,8 +172,8 @@ var AI = (function () {
     return out;
   }
 
-  var RPH_JSON_SHAPE = '{"objectives":[string], "successCriteria":[string], "setInduction":string, "activities":[{"langkah":string,"masa":number,"aktiviti":string}], "closure":string, "contentStandard":string, "learningStandard":string}';
-  var RPH_RULES = 'objektif bermula "Pada akhir PdP, murid dapat ..." dan boleh diukur; kriteria kejayaan bermula "Murid boleh ..."; aktiviti berpusatkan murid; gunakan istilah DSKP.';
+  var RPH_JSON_SHAPE = '{"objectives":[string], "setInduction":string, "activities":[{"langkah":string,"masa":number,"aktiviti":string}], "closure":string, "contentStandard":string, "learningStandard":string}';
+  var RPH_RULES = 'objektif bermula "Pada akhir PdP, murid dapat ..." dan boleh diukur; aktiviti berpusatkan murid; gunakan istilah DSKP.';
 
   function lessonBrief(p, duration) {
     return ['Subjek: ' + s(p.subject, 100), 'Kelas/Tingkatan: ' + (s(p.className, 60) || '-'), 'Tajuk: ' + s(p.topic, 300),
@@ -183,7 +183,7 @@ var AI = (function () {
 
   /** Validates one generated RPH object and maps it to editor-ready text fields. */
   function mapRph(raw, p, duration) {
-    var o = validate(raw, { objectives: 'array', successCriteria: 'array', setInduction: 'string', activities: 'array', closure: 'string',
+    var o = validate(raw, { objectives: 'array', setInduction: 'string', activities: 'array', closure: 'string',
       contentStandard: 'string', learningStandard: 'string' }, ['contentStandard', 'learningStandard']);
     var warnings = [];
     var total = 0;
@@ -197,7 +197,7 @@ var AI = (function () {
       fields: {
         contentStandard: p.contentStandard ? s(p.contentStandard, 2000) : o.contentStandard,
         learningStandard: p.learningStandard ? s(p.learningStandard, 2000) : o.learningStandard,
-        objectives: numbered(o.objectives), successCriteria: numbered(o.successCriteria), setInduction: o.setInduction,
+        objectives: numbered(o.objectives), setInduction: o.setInduction,
         activities: steps.join('\n\n'), closure: o.closure
       },
       warnings: warnings
@@ -307,7 +307,7 @@ var AI = (function () {
     /** Quality checker – returns suggestions only (never approves). */
     quality: function (p, ctx) {
       var r0 = p.rphId ? RPH.get({ rphId: p.rphId }, ctx) : (p.data || {});
-      var fields = ['topic', 'contentStandard', 'learningStandard', 'objectives', 'successCriteria', 'setInduction', 'activities', 'closure', 'reflection'];
+      var fields = ['topic', 'contentStandard', 'learningStandard', 'objectives', 'setInduction', 'activities', 'closure', 'reflection'];
       var body = fields.map(function (f) { return (RPH_FIELD_LABELS[f] || f) + ': ' + (s(r0[f], 2500) || '(kosong)'); }).join('\n');
       var dur = r0.startTime && r0.endTime ? (Utils.timeToMinutes(r0.endTime) - Utils.timeToMinutes(r0.startTime)) : null;
       var prompt = [
@@ -404,6 +404,32 @@ var AI = (function () {
       });
       if (!entries.length) throw new AppError('Tiada baris minggu dikesan dalam RPT. Cuba fail yang lebih jelas atau isi secara manual.', 'AI_NO_DATA');
       return { entries: entries, usage: r.usage };
+    },
+
+    /** DSKP (PDF / image / Word text) → [{theme, topic, contentStandard, learningStandard}] – one item per SP. */
+    extractDskp: function (p, ctx) {
+      var parts = [];
+      if (p.text) parts.push({ text: 'Kandungan dokumen DSKP:\n' + String(p.text).slice(0, 150000) });
+      else {
+        var mime = String(p.mimeType || '');
+        if (!/^image\/(png|jpe?g|webp)$/.test(mime) && mime !== 'application/pdf') throw new AppError('Jenis fail tidak disokong untuk pengekstrakan AI.', 'VALIDATION');
+        parts.push({ inline_data: { mime_type: mime, data: String(p.base64).replace(/^data:[^,]+,/, '') } });
+      }
+      var prompt = [
+        'Ini ialah Dokumen Standard Kurikulum dan Pentaksiran (DSKP) KSSM' + (p.subject ? ' bagi subjek ' + s(p.subject, 100) : '') + (p.form ? ', Tingkatan ' + s(p.form, 5) : '') + '.',
+        'Ekstrak SEMUA Standard Pembelajaran. Bagi setiap Standard Pembelajaran (SP) berikan tema/bidang pembelajaran, tajuk/unit,',
+        'Standard Kandungan induknya (kod + pernyataan, cth. "2.1 Daya") dan SP itu sendiri (kod + pernyataan, cth. "2.1.1 Menerangkan maksud daya").',
+        'Satu objek bagi setiap SP. Salin teks seperti dalam dokumen – JANGAN reka, ringkaskan atau tambah standard. Abaikan Standard Prestasi dan nota guru.',
+        'Pulangkan JSON SAHAJA: {"items":[{"tema":string,"tajuk":string,"standardKandungan":string,"standardPembelajaran":string}]}'
+      ].join('\n');
+      parts.push({ text: prompt });
+      var r = call({ feature: 'dskp', parts: parts, json: true, temperature: 0.1, maxTokens: 32768 }, ctx);
+      var o = validate(parseJson(r.text), { items: 'array' });
+      var items = o.items.filter(function (x) { return x && typeof x === 'object'; }).map(function (x) {
+        return { theme: Utils.clean(x.tema, 300), topic: Utils.clean(x.tajuk, 300), contentStandard: Utils.clean(x.standardKandungan, 1000), learningStandard: Utils.clean(x.standardPembelajaran, 1500) };
+      }).filter(function (x) { return x.contentStandard && x.learningStandard; });
+      if (!items.length) throw new AppError('Tiada Standard Kandungan / Standard Pembelajaran dikesan dalam DSKP. Cuba fail yang lebih jelas atau isi secara manual.', 'AI_NO_DATA');
+      return { items: items, usage: r.usage };
     },
 
     /* ---------------- administration ---------------- */

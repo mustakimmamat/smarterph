@@ -10,7 +10,7 @@ const AIUI = {
     if (feature && st.features && st.features[feature] === false) return html`<div class="alert alert-warning">${UI.icon('power-off')} Ciri ini dinyahaktifkan oleh pentadbir.</div>`;
     return '';
   },
-  GEN_ORDER: ['contentStandard', 'learningStandard', 'objectives', 'successCriteria', 'setInduction', 'activities', 'closure'],
+  GEN_ORDER: ['contentStandard', 'learningStandard', 'objectives', 'setInduction', 'activities', 'closure'],
   genForm(p) {
     p = p || {};
     return html`<form class="form-grid" novalidate>

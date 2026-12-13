@@ -97,6 +97,12 @@ function getRoutes_() {
 
   /* ---- school weeks & RPT ---- */
   'academic.weeks': { handler: function () { return Weeks.api(); } },
+  'dskp.list': { perm: ['admin.masterdata', 'review.rph'], handler: function (p, ctx) { return DSKP.list(p, ctx); } },
+  'dskp.get': { perm: ['admin.masterdata', 'review.rph'], handler: function (p, ctx) { return DSKP.get(p, ctx); } },
+  'dskp.upload': { perm: ['admin.masterdata', 'review.rph'], handler: function (p, ctx) { return DSKP.upload(p, ctx); } },
+  'dskp.save': { perm: ['admin.masterdata', 'review.rph'], handler: function (p, ctx) { return DSKP.save(p, ctx); } },
+  'dskp.remove': { perm: ['admin.masterdata', 'review.rph'], handler: function (p, ctx) { return DSKP.remove(p, ctx); } },
+  'dskp.options': { perm: 'rph.own', handler: function (p, ctx) { return DSKP.options(p, ctx); } },
   'rpt.list': { perm: 'rph.own', handler: function (p, ctx) { return RPT.list(p, ctx); } },
   'rpt.get': { perm: 'rph.own', handler: function (p, ctx) { return RPT.get(p, ctx); } },
   'rpt.upload': { perm: 'rph.own', handler: function (p, ctx) { return RPT.upload(p, ctx); } },
