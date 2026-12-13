@@ -11,7 +11,7 @@ var Admin = {
     }
     if (values['ai.enabled'] !== undefined || Object.keys(values).some(function (k) { return k.indexOf('ai.') === 0; })) Auth.assert(ctx, 'admin.ai');
     var res = Settings.update({ values: values }, ctx);
-    if (values['notifications.reminderHour'] !== undefined) { try { Admin.installTriggers({}, ctx, true); } catch (e) { /* triggers optional */ } }
+    if (['notifications.reminderHour', 'notifications.weeklyEmailDay', 'notifications.weeklyEmailHour'].some(function (k) { return values[k] !== undefined; })) { try { Admin.installTriggers({}, ctx, true); } catch (e) { /* triggers optional */ } }
     return res;
   },
 
@@ -34,11 +34,16 @@ var Admin = {
 
   /** (Re)installs time-driven triggers for reminders and weekly backup. */
   installTriggers: function (p, ctx, silent) {
-    var handlers = ['dailyReminderJob', 'weeklyBackupJob'];
+    var handlers = ['dailyReminderJob', 'weeklyBackupJob', 'weeklyIncompleteEmailJob'];
     ScriptApp.getProjectTriggers().forEach(function (t) { if (handlers.indexOf(t.getHandlerFunction()) > -1) ScriptApp.deleteTrigger(t); });
     var hour = Utils.int(Settings.get('notifications.reminderHour'), 0, 23);
     ScriptApp.newTrigger('dailyReminderJob').timeBased().everyDays(1).atHour(hour === null ? 15 : hour).inTimezone(APP.TZ).create();
     ScriptApp.newTrigger('weeklyBackupJob').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(2).inTimezone(APP.TZ).create();
+    var WD = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY'];
+    var day = Utils.int(Settings.get('notifications.weeklyEmailDay'), 0, 6);
+    var eHour = Utils.int(Settings.get('notifications.weeklyEmailHour'), 0, 23);
+    ScriptApp.newTrigger('weeklyIncompleteEmailJob').timeBased().onWeekDay(ScriptApp.WeekDay[WD[day === null ? 3 : day]])
+      .atHour(eHour === null ? 16 : eHour).inTimezone(APP.TZ).create();
     if (!silent) Audit.log(ctx, 'TRIGGERS_INSTALL', 'SYSTEM', '', { reminderHour: hour });
     return Admin.triggerStatus();
   }

@@ -66,7 +66,7 @@ var Users = {
     var result;
     DB.withLock(function () {
       var data = { email: email, name: Utils.clean(p.name, 120), roleId: p.roleId, phone: Utils.clean(p.phone, 30),
-        status: p.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE' };
+        status: ['INACTIVE', 'PENDING'].indexOf(p.status) > -1 ? p.status : 'ACTIVE' };
       if (p.password) { data.passwordSalt = Auth.newSalt(); data.passwordHash = Auth.hashPassword(p.password, data.passwordSalt); }
       var before = null;
       if (isNew) {
@@ -105,7 +105,13 @@ var Users = {
     if (u.userId === ctx.user.userId) throw new AppError('Anda tidak boleh menyahaktifkan akaun sendiri.', 'FORBIDDEN');
     var status = p.status === 'ACTIVE' ? 'ACTIVE' : 'INACTIVE';
     DB.withLock(function () { DB.update('USERS', u.userId, { status: status }); });
-    Audit.log(ctx, status === 'ACTIVE' ? 'USER_ACTIVATE' : 'USER_DEACTIVATE', 'USERS', u.userId, { email: u.email });
+    var wasPending = u.status === 'PENDING';
+    Audit.log(ctx, wasPending ? (status === 'ACTIVE' ? 'USER_REGISTRATION_APPROVED' : 'USER_REGISTRATION_REJECTED') : (status === 'ACTIVE' ? 'USER_ACTIVATE' : 'USER_DEACTIVATE'), 'USERS', u.userId, { email: u.email });
+    if (wasPending && status === 'ACTIVE') {
+      // The user could not log in before, so tell them by e-mail as well as in-app.
+      Notify.send(u.userId, 'USER', 'Akaun diluluskan', 'Akaun anda telah diluluskan. Selamat datang ke ' + APP.NAME + '.', '#/');
+      Notify.emailTo_([u.email], 'Akaun anda telah diluluskan', 'Salam ' + u.name + ',\n\nPendaftaran akaun guru anda telah diluluskan. Anda kini boleh log masuk ke ' + APP.NAME + ' menggunakan e-mel dan kata laluan yang didaftarkan.' + Notify.appLink_());
+    }
     return true;
   },
 

@@ -181,7 +181,7 @@ App.register('monitoring', {
     const ms = await App.master();
     const f = { departmentId: '', panelId: '', q: '' };
     const pc = periodControls(mgmtState, () => load());
-    el.innerHTML = html`<div class="page-head"><div><h1>Pemantauan Guru</h1><p>Status penghantaran RPH setiap guru dalam skop anda.</p></div><div class="page-actions"><button class="btn" id="csv">${UI.icon('download')} CSV</button></div></div>
+    el.innerHTML = html`<div class="page-head"><div><h1>Pemantauan Guru</h1><p>Status penghantaran RPH setiap guru dalam skop anda.</p></div><div class="page-actions"><button class="btn" id="csv">${UI.icon('download')} CSV</button><button class="btn btn-primary" id="mail-incomplete">${UI.icon('mail')} E-mel guru belum lengkap RPH</button></div></div>
       <div class="card"><div class="filters">${pc.html}<div class="field"><label>Bidang</label><select class="select" id="f-dep">${UI.options(ms.departments, 'departmentId', 'name', '', 'Semua')}</select></div>
       <div class="field"><label>Panitia</label><select class="select" id="f-pnl">${UI.options(ms.panels, 'panelId', 'name', '', 'Semua')}</select></div>
       <div class="field grow search"><label>Carian</label>${UI.icon('search')}<input class="input" id="f-q" placeholder="Nama guru"></div></div><div id="tbl"></div></div>`;
@@ -198,9 +198,45 @@ App.register('monitoring', {
     el.querySelector('#f-q').oninput = UI.debounce((e) => { f.q = e.target.value; load(); });
     el.querySelector('#csv').onclick = () => UI.downloadCsv([{ key: 'name', label: 'Nama Guru' }, { key: 'departmentName', label: 'Bidang' }, { key: 'panelName', label: 'Panitia' }, { key: 'subjects', label: 'Subjek' }, { key: 'expected', label: 'Dijangka' }, { key: 'submitted', label: 'Dihantar' }, { key: 'approved', label: 'Diluluskan' }, { key: 'missing', label: 'Tidak Dihantar' }, { key: 'compliance', label: 'Pematuhan (%)' }, { key: 'lastSubmittedAt', label: 'Hantar Terakhir' }],
       data.rows, `pemantauan-guru-${data.period ? data.period.from : ''}.csv`, [App.state.settings.schoolName, 'Pemantauan Guru', data.period ? `Tempoh ${D.show(data.period.from)} - ${D.show(data.period.to)}` : '']);
+    el.querySelector('#mail-incomplete').onclick = () => incompleteEmailDialog();
     load();
   }
 });
+
+/** Preview + send e-mail to teachers whose RPH for the current week are not complete. */
+async function incompleteEmailDialog() {
+  const m = UI.modal({ title: 'E-mel Guru Belum Lengkap RPH (Minggu Semasa)', size: 'lg', body: html`<div id="ie-body"></div>`,
+    footer: html`<button class="btn" data-close>Tutup</button><button class="btn btn-primary" data-send disabled>${UI.icon('send')} <span data-lbl>Hantar e-mel</span></button>` });
+  const body = m.el.querySelector('#ie-body'), send = m.el.querySelector('[data-send]');
+  UI.loading(body);
+  let d;
+  try { d = await App.api('monitoring.incompletePreview', {}); } catch (e) { UI.error(body, e); return; }
+  const range = `${D.show(d.week.from)} – ${D.show(d.week.to)}`;
+  if (!d.rows.length) { body.innerHTML = html`<div class="alert alert-success">Semua guru dalam skop anda telah melengkapkan RPH bagi minggu ${range}.</div>`; return; }
+  body.innerHTML = html`<p class="muted" style="margin-bottom:12px">Minggu <b>${range}</b> • ${d.rows.length} guru belum lengkap RPH. Setiap guru dipilih akan menerima satu e-mel yang menyenaraikan kelas yang RPH-nya belum dicipta, masih draf atau dipulangkan. ${d.quota !== null ? html`Baki kuota e-mel hari ini: <b>${d.quota}</b>.` : ''}</p>
+    <div class="row" style="justify-content:space-between;margin-bottom:8px"><label class="check"><input type="checkbox" id="ie-all" checked> Pilih semua</label><span class="small muted" id="ie-count"></span></div>
+    <div class="stack" style="gap:8px;max-height:50vh;overflow:auto" id="ie-list">${d.rows.map((r) => html`<label class="check" style="align-items:flex-start;border:1px solid var(--border);border-radius:10px;padding:10px 12px">
+      <input type="checkbox" class="ie-t" value="${r.teacherId}" ${r.hasEmail ? raw('checked') : raw('disabled')}>
+      <div style="flex:1"><div class="row" style="justify-content:space-between;gap:8px"><b>${r.name}</b><span class="badge b-amber">${r.outstanding}/${r.expected} belum lengkap</span></div>
+      <div class="small muted">${r.email}${r.hasEmail ? '' : ' (e-mel tidak sah)'}${r.lastEmailedAt ? ' • E-mel terakhir minggu ini: ' + D.showDT(r.lastEmailedAt) : ''}</div>
+      <div class="small" style="margin-top:4px">${r.items.slice(0, 4).map((i) => i.day + ' ' + D.show(i.date) + ' ' + (i.className || '') + ' – ' + i.statusLabel).join(' • ')}${r.items.length > 4 ? ' • +' + (r.items.length - 4) + ' lagi' : ''}</div></div></label>`)}</div>
+    <p class="small muted" style="margin-top:10px">E-mel dihantar melalui akaun Google pemilik skrip (MailApp). Setiap penghantaran direkod dalam jejak audit.</p>`;
+  const boxes = () => [...body.querySelectorAll('.ie-t:not(:disabled)')];
+  const upd = () => { const n = boxes().filter((b) => b.checked).length; body.querySelector('#ie-count').textContent = n + ' dipilih'; send.disabled = !n; send.querySelector('[data-lbl]').textContent = `Hantar e-mel (${n})`; };
+  body.querySelector('#ie-all').onchange = (e) => { boxes().forEach((b) => { b.checked = e.target.checked; }); upd(); };
+  body.querySelectorAll('.ie-t').forEach((b) => { b.onchange = upd; });
+  upd();
+  send.onclick = () => UI.busy(send, async () => {
+    const ids = boxes().filter((b) => b.checked).map((b) => b.value);
+    if (!(await UI.confirm({ title: 'Hantar e-mel', message: `Hantar e-mel peringatan kepada ${ids.length} guru?`, confirmText: 'Hantar' }))) return;
+    try {
+      const r = await App.api('monitoring.emailIncomplete', { teacherIds: ids });
+      m.close();
+      if (r.failed.length) UI.toast(`${r.sent} e-mel dihantar, ${r.failed.length} gagal: ${r.failed.map((f) => f.name + ' (' + f.reason + ')').join(', ')}`, 'warning');
+      else UI.toast(`${r.sent} e-mel peringatan dihantar.`, 'success');
+    } catch (err) { UI.toast(err.message, 'error'); }
+  });
+}
 
 function groupMonitoring(id, title, groupBy, label) {
   App.register(id, {

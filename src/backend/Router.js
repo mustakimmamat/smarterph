@@ -19,6 +19,8 @@ function getRoutes_() {
   'auth.setup': { public: true, handler: function (p) { return Auth.setup(p); } },
   'auth.login': { public: true, handler: function (p) { return Auth.login(p); } },
   'auth.google': { public: true, handler: function () { return Auth.loginWithGoogle(); } },
+  'auth.registerOptions': { public: true, handler: function () { return Auth.registerOptions(); } },
+  'auth.register': { public: true, handler: function (p) { return Auth.register(p); } },
   'auth.session': { handler: Auth.session },
   'auth.logout': { handler: Auth.logout },
   'auth.changePassword': { handler: Auth.changePassword },
@@ -95,6 +97,8 @@ function getRoutes_() {
 
   /* ---- monitoring & reports ---- */
   'monitoring.teachers': { perm: 'monitoring.view', handler: function (p, ctx) { return Monitoring.teachers(p, ctx); } },
+  'monitoring.incompletePreview': { perm: 'monitoring.view', handler: function (p, ctx) { return Notify.weeklyIncomplete(Object.assign({}, p, { dryRun: true }), ctx); } },
+  'monitoring.emailIncomplete': { perm: 'monitoring.view', handler: function (p, ctx) { return Notify.weeklyIncomplete(Object.assign({}, p, { dryRun: false }), ctx); } },
   'monitoring.groups': { perm: 'monitoring.view', handler: function (p, ctx) { return Monitoring.groups(p, ctx); } },
   'reports.my': { perm: 'reports.own', handler: function (p, ctx) { return Reports.my(p, ctx); } },
   'reports.generate': { perm: 'reports.view', handler: function (p, ctx) { return Reports.generate(p, ctx); } },

@@ -220,7 +220,8 @@ function createGas(options = {}) {
       getProjectTriggers: () => state.triggers.map(t => ({ getHandlerFunction: () => t.fn, getUniqueId: () => t.id })),
       deleteTrigger: (t) => { state.triggers = state.triggers.filter(x => x.id !== t.getUniqueId()); },
       newTrigger: (fn) => { const t = { fn, id: newId('TRG') }; const b = { timeBased: () => b, everyDays: () => b, everyWeeks: () => b, atHour: () => b, onWeekDay: () => b, inTimezone: () => b, create: () => { state.triggers.push(t); return t; } }; return b; },
-      WeekDay: { SUNDAY: 'SUNDAY' }
+      WeekDay: { SUNDAY: 'SUNDAY', MONDAY: 'MONDAY', TUESDAY: 'TUESDAY', WEDNESDAY: 'WEDNESDAY', THURSDAY: 'THURSDAY', FRIDAY: 'FRIDAY', SATURDAY: 'SATURDAY' },
+      getService: () => ({ getUrl: () => 'https://script.google.com/macros/s/MOCK/exec' })
     },
     CalendarApp: { getCalendarById: () => null },
     HtmlService: {}

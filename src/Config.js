@@ -132,12 +132,18 @@ var DEFAULT_SETTINGS = [
   ['notifications.emailEnabled', 'false', 'boolean', 'notifications', 'Hantar e-mel notifikasi'],
   ['notifications.reminderEnabled', 'true', 'boolean', 'notifications', 'Peringatan RPH harian'],
   ['notifications.reminderHour', '15', 'number', 'notifications', 'Jam peringatan harian (0–23)'],
+  ['notifications.weeklyEmailEnabled', 'false', 'boolean', 'notifications', 'E-mel automatik mingguan kepada guru yang belum lengkap RPH (pencetus masa)'],
+  ['notifications.weeklyEmailDay', '3', 'number', 'notifications', 'Hari e-mel mingguan RPH belum lengkap (0=Ahad … 6=Sabtu)'],
+  ['notifications.weeklyEmailHour', '16', 'number', 'notifications', 'Jam e-mel mingguan RPH belum lengkap (0–23)'],
   ['pdf.showSignature', 'true', 'boolean', 'pdf', 'Papar tandatangan penyemak dalam PDF'],
   ['pdf.footerText', 'Dokumen ini dijana oleh SMART eRPH AI – SM Sains Setiu', 'string', 'pdf', 'Teks kaki PDF'],
   ['backup.enabled', 'false', 'boolean', 'backup', 'Sandaran automatik mingguan'],
   ['backup.retain', '10', 'number', 'backup', 'Bilangan sandaran disimpan'],
   ['security.sessionHours', '6', 'number', 'security', 'Tempoh sesi (jam, maks 6)'],
   ['security.maxLoginAttempts', '5', 'number', 'security', 'Cubaan log masuk maksimum / 15 minit'],
+  ['auth.selfRegister', 'true', 'boolean', 'security', 'Benarkan guru mendaftar akaun sendiri'],
+  ['auth.registrationApproval', 'true', 'boolean', 'security', 'Akaun daftar sendiri perlu diluluskan pentadbir sebelum boleh log masuk'],
+  ['auth.allowedEmailDomains', '', 'string', 'security', 'Domain e-mel dibenarkan untuk pendaftaran (cth: moe-dl.edu.my; kosong = semua)'],
   ['calendar.syncEnabled', 'false', 'boolean', 'integrations', 'Segerak takwim ke Google Calendar'],
   ['calendar.googleCalendarId', '', 'string', 'integrations', 'ID Google Calendar sekolah']
 ];
@@ -159,7 +165,7 @@ var SCHEMA = {
   USERS: { pk: 'userId', prefix: 'USR', unique: ['email'], columns: [
     col_('userId', 'id'), col_('email', 'string', R_), col_('name', 'string', R_),
     col_('roleId', 'string', { required: true, fk: 'ROLES' }), col_('passwordHash'), col_('passwordSalt'),
-    col_('status', 'string', { default: 'ACTIVE', enum: ['ACTIVE', 'INACTIVE'] }), col_('phone'),
+    col_('status', 'string', { default: 'ACTIVE', enum: ['ACTIVE', 'INACTIVE', 'PENDING'] }), col_('phone'),
     col_('signatureFileId'), col_('lastLoginAt', 'datetime'), col_('createdBy')].concat(TS_) },
   ROLES: { pk: 'roleId', columns: [
     col_('roleId', 'id'), col_('name', 'string', R_), col_('description', 'text'),

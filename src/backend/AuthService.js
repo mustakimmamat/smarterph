@@ -81,6 +81,7 @@ var Auth = (function () {
       if (!ok || user.status !== 'ACTIVE') {
         cache().put(throttleKey(email), String(attempts + 1), 900);
         Audit.log(user ? { user: user } : null, 'LOGIN_FAILED', 'USERS', user ? user.userId : '', { email: email, reason: !user ? 'unknown' : (user.status !== 'ACTIVE' ? 'inactive' : 'bad_password') });
+        if (user && ok && user.status === 'PENDING') throw new AppError('Akaun anda sedang menunggu kelulusan pentadbir sistem.', 'PENDING_APPROVAL');
         throw new AppError(user && ok && user.status !== 'ACTIVE' ? 'Akaun anda tidak aktif. Hubungi pentadbir sistem.' : 'E-mel atau kata laluan tidak sah.', 'INVALID_CREDENTIALS');
       }
       cache().remove(throttleKey(email));
@@ -99,6 +100,7 @@ var Auth = (function () {
         Audit.log(null, 'LOGIN_FAILED', 'USERS', '', { email: email, method: 'GOOGLE', reason: 'not_registered' });
         throw new AppError('Akaun ' + email + ' tidak berdaftar dalam sistem. Hubungi pentadbir sistem.', 'NOT_REGISTERED');
       }
+      if (user.status === 'PENDING') throw new AppError('Akaun anda sedang menunggu kelulusan pentadbir sistem.', 'PENDING_APPROVAL');
       if (user.status !== 'ACTIVE') throw new AppError('Akaun anda tidak aktif. Hubungi pentadbir sistem.', 'INACTIVE');
       var token = createSession(user, 'GOOGLE');
       Audit.log({ user: user }, 'LOGIN', 'USERS', user.userId, { method: 'GOOGLE' });
@@ -212,6 +214,70 @@ var Auth = (function () {
         added.roles = newRoles.length; added.permissions = perms.length;
       });
       return added;
+    },
+
+    /** Registration options shown on the public sign-up form (no personal data). */
+    registerOptions: function () {
+      if (!Settings.get('auth.selfRegister') || api.needsSetup()) return { enabled: false };
+      var domains = Utils.csv(Settings.get('auth.allowedEmailDomains')).map(function (d) { return String(d).trim().toLowerCase().replace(/^@/, ''); }).filter(Boolean);
+      return {
+        enabled: true,
+        approval: !!Settings.get('auth.registrationApproval'),
+        domains: domains,
+        departments: DB.all('DEPARTMENTS', function (d) { return d.isActive !== false; }).map(function (d) { return { departmentId: d.departmentId, name: d.name }; }),
+        panels: DB.all('SUBJECT_PANELS', function (x) { return x.isActive !== false; }).map(function (x) { return { panelId: x.panelId, name: x.name, departmentId: x.departmentId }; })
+      };
+    },
+
+    /**
+     * Teacher self-registration. Creates a TEACHER user (+ teacher profile).
+     * Status is PENDING until an administrator approves it (unless auth.registrationApproval = false).
+     * Never modifies an existing account.
+     */
+    register: function (p) {
+      if (api.needsSetup()) throw new AppError('Sistem belum dikonfigurasi.', 'NOT_SETUP');
+      if (!Settings.get('auth.selfRegister')) throw new AppError('Pendaftaran sendiri tidak dibenarkan. Hubungi pentadbir sistem.', 'REGISTRATION_DISABLED');
+      Utils.require(p, ['name', 'email', 'password'], { name: 'Nama', email: 'E-mel', password: 'Kata laluan' });
+      var email = String(p.email).trim().toLowerCase();
+      var name = Utils.clean(p.name, 120);
+      if (!Utils.isEmail(email)) throw new AppError('E-mel tidak sah.', 'VALIDATION');
+      // Throttle (per e-mail and globally) to limit abuse of the public endpoint.
+      var key = 'REG_' + email;
+      var n = Number(cache().get(key) || 0);
+      var g = Number(cache().get('REG_GLOBAL') || 0);
+      if (n >= 3 || g >= 30) throw new AppError('Terlalu banyak cubaan pendaftaran. Cuba lagi kemudian.', 'TOO_MANY_ATTEMPTS');
+      cache().put(key, String(n + 1), 3600);
+      cache().put('REG_GLOBAL', String(g + 1), 3600);
+
+      if (name.length < 3) throw new AppError('Sila isi nama penuh.', 'VALIDATION');
+      if (p.confirmPassword !== undefined && String(p.confirmPassword) !== String(p.password)) throw new AppError('Pengesahan kata laluan tidak sepadan.', 'VALIDATION');
+      var opts = api.registerOptions();
+      if (opts.domains.length && !opts.domains.some(function (d) { return email.slice(-(d.length + 1)) === '@' + d; })) {
+        throw new AppError('Hanya e-mel domain ' + opts.domains.map(function (d) { return '@' + d; }).join(', ') + ' dibenarkan.', 'VALIDATION');
+      }
+      api.validatePasswordStrength(p.password);
+      if (p.departmentId && !DB.get('DEPARTMENTS', p.departmentId)) throw new AppError('Bidang tidak sah.', 'VALIDATION');
+      if (p.panelId && !DB.get('SUBJECT_PANELS', p.panelId)) throw new AppError('Panitia tidak sah.', 'VALIDATION');
+      var approval = !!Settings.get('auth.registrationApproval');
+      var salt = api.newSalt();
+      var user;
+      DB.withLock(function () {
+        if (DB.find('USERS', function (u) { return String(u.email).toLowerCase() === email; })) {
+          throw new AppError('E-mel ini sudah berdaftar. Sila log masuk atau hubungi pentadbir sistem.', 'DUPLICATE');
+        }
+        user = DB.insert('USERS', { email: email, name: name, roleId: 'TEACHER', phone: Utils.clean(p.phone, 30),
+          passwordSalt: salt, passwordHash: hash(p.password, salt), status: approval ? 'PENDING' : 'ACTIVE', createdBy: 'SELF_REGISTER' });
+        DB.insert('TEACHERS', { userId: user.userId, isActive: true, staffNo: Utils.clean(p.staffNo, 30),
+          departmentId: p.departmentId || '', panelId: p.panelId || '', position: 'Guru' });
+      });
+      Audit.log({ user: user }, 'USER_SELF_REGISTER', 'USERS', user.userId, { email: email, status: user.status });
+      var admins = DB.all('USERS', function (u) { return u.status === 'ACTIVE' && u.roleId === 'SUPER_ADMIN'; }).map(function (u) { return u.userId; });
+      var permAdmins = DB.all('PERMISSIONS', function (x) { return x.permissionKey === 'admin.users'; }).map(function (x) { return x.roleId; });
+      if (permAdmins.length) admins = admins.concat(Notify.activeUserIds(permAdmins));
+      Notify.sendMany(admins, 'USER', approval ? 'Pendaftaran guru menunggu kelulusan' : 'Guru baharu mendaftar',
+        name + ' (' + email + ') telah mendaftar akaun guru' + (approval ? ' dan menunggu kelulusan anda.' : '.'), '#/users?status=PENDING');
+      return { ok: true, status: user.status,
+        message: approval ? 'Pendaftaran berjaya. Akaun anda akan diaktifkan selepas diluluskan oleh pentadbir sistem.' : 'Pendaftaran berjaya. Anda boleh log masuk sekarang.' };
     },
 
     /**

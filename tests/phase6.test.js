@@ -69,8 +69,8 @@ suite('Phase 6 · Settings, audit & administration', () => {
   });
   test('triggers installed for reminders and backups', () => {
     const t = okRes(call('triggers.install', {}, tokens.admin));
-    eq(t.map(x => x.handler).sort(), ['dailyReminderJob', 'weeklyBackupJob']);
-    eq(okRes(call('triggers.install', {}, tokens.admin)).length, 2, 'no duplicate triggers');
+    eq(t.map(x => x.handler).sort(), ['dailyReminderJob', 'weeklyBackupJob', 'weeklyIncompleteEmailJob']);
+    eq(okRes(call('triggers.install', {}, tokens.admin)).length, 3, 'no duplicate triggers');
   });
 });
 

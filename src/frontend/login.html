@@ -31,7 +31,28 @@
       <button class="btn btn-primary btn-block" style="height:44px" type="submit"><i data-lucide="log-in"></i> Log Masuk</button>
     </div>
   </form>
-  <p class="muted small" style="margin-top:18px">Lupa kata laluan? Hubungi pentadbir sistem sekolah.</p>
+  <p class="muted small hidden" id="reg-link-wrap" style="margin-top:18px">Guru baharu? <a href="#" id="reg-link"><b>Daftar akaun</b></a></p>
+  <p class="muted small" style="margin-top:8px">Lupa kata laluan? Hubungi pentadbir sistem sekolah.</p>
+</template>
+
+<template id="tpl-register">
+  <h2>Daftar Akaun Guru</h2>
+  <p class="muted" style="margin-bottom:18px" id="reg-intro">Isi maklumat di bawah untuk mendaftar sebagai guru.</p>
+  <form id="form-register" novalidate>
+    <div class="stack" style="gap:14px">
+      <div class="field"><label for="rg-name">Nama penuh <span class="req">*</span></label><input class="input" id="rg-name" name="name" required minlength="3" maxlength="120" autocomplete="name"><span class="err">Sila isi nama penuh.</span></div>
+      <div class="field"><label for="rg-email">E-mel <span class="req">*</span></label><input class="input" id="rg-email" name="email" type="email" required autocomplete="email" placeholder="nama@moe-dl.edu.my"><span class="hint" id="rg-domains"></span><span class="err">E-mel tidak sah.</span></div>
+      <div class="field"><label for="rg-staff">No. staf / No. KP (pilihan)</label><input class="input" id="rg-staff" name="staffNo" maxlength="30"></div>
+      <div class="field"><label for="rg-dep">Bidang</label><select class="select" id="rg-dep" name="departmentId"></select></div>
+      <div class="field"><label for="rg-pnl">Panitia</label><select class="select" id="rg-pnl" name="panelId"></select></div>
+      <div class="field"><label for="rg-pass">Kata laluan <span class="req">*</span></label><input class="input" id="rg-pass" name="password" type="password" required minlength="8" autocomplete="new-password"><span class="hint">Min. 8 aksara, mengandungi huruf dan nombor.</span><span class="err">Kata laluan tidak memenuhi syarat.</span></div>
+      <div class="field"><label for="rg-pass2">Sahkan kata laluan <span class="req">*</span></label><input class="input" id="rg-pass2" name="confirmPassword" type="password" required autocomplete="new-password"><span class="err">Kata laluan tidak sepadan.</span></div>
+      <div class="alert alert-danger hidden" id="register-error"></div>
+      <div class="alert alert-success hidden" id="register-ok"></div>
+      <button class="btn btn-primary btn-block" style="height:44px" type="submit"><i data-lucide="user-plus"></i> Daftar</button>
+    </div>
+  </form>
+  <p class="muted small" style="margin-top:18px">Sudah ada akaun? <a href="#" id="back-login"><b>Log masuk</b></a></p>
 </template>
 
 <template id="tpl-setup">

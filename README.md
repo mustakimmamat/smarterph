@@ -22,6 +22,7 @@ A daily lesson plan (Rancangan Pengajaran Harian, RPH) management system for SM 
 | Login with password (salted, iterated SHA-256), login throttling, 6-hour sessions | ✅ | |
 | Google sign-in (`Session.getActiveUser`) | 🔌 | Works only when the web app is deployed *within the school's Google Workspace domain*. See DEPLOYMENT §5. |
 | First-run setup that creates the Super Admin | ✅ | |
+| Teacher self-registration (*Daftar akaun* on the login page): creates a TEACHER account plus teacher profile; by default the account stays **Menunggu kelulusan** until an admin approves it in *Pengurusan Pengguna* (rejecting marks it inactive and keeps the record); optional e-mail domain restriction; throttled | ✅ | Settings `auth.selfRegister`, `auth.registrationApproval`, `auth.allowedEmailDomains`. The role is always TEACHER, whatever the form sends. The approval e-mail goes through MailApp (🔌). |
 | RBAC: 9 roles, 27 permissions, all checked server-side; review scope by department, panel or assignment; no self-review | ✅ | |
 | Teacher portal (dashboard, RPH, RPH calendar, timetable, AI, reflection, materials, calendar, reports, notifications, profile) | ✅ | |
 | Management portal (dashboard with 7 charts, review, teacher/department/panel monitoring, calendar, announcements, reports, review history, digital approval) | ✅ | |
@@ -45,7 +46,8 @@ A daily lesson plan (Rancangan Pengajaran Harian, RPH) management system for SM 
 | Reports: PDF and Excel export | 🔌 | Excel goes through a temporary Google Sheet and the Drive export endpoint, so it needs the live server. |
 | In-app notifications, announcements, daily reminders | ✅ | |
 | E-mail notifications (MailApp) | 🔌 | Off by default (`notifications.emailEnabled`). |
-| Time-driven triggers (daily reminder, weekly backup) | 🔌 | Install from *Konfigurasi Sistem → Pasang tugasan*. |
+| E-mail to teachers whose RPH for the **current week** are incomplete (not created, draft, or returned): *Pemantauan Guru → E-mel guru belum lengkap RPH* shows a preview, you pick the teachers and send; one e-mail per teacher lists the classes; optional weekly automatic run | ✅ / 🔌 | Selection, scope (only teachers you monitor), e-mail content and audit log are tested with a mocked MailApp. Real delivery needs the live server and the `script.send_mail` consent. The automatic run is off by default (`notifications.weeklyEmailEnabled`; day/hour settings) and its trigger is `weeklyIncompleteEmailJob`. |
+| Time-driven triggers (daily reminder, weekly backup, weekly incomplete-RPH e-mail) | 🔌 | Install from *Konfigurasi Sistem → Pasang tugasan*. |
 | Backup (Drive copy) / restore with a safety backup; review history and audit log are never overwritten | ✅ / 🔌 | Logic is tested with mocks. The real Drive copy needs the live server. |
 | Audit trail (append-only, secrets redacted) | ✅ | |
 | Responsive UI at desktop (1440), tablet (820) and mobile (390) | ✅ | Screenshot smoke test, no horizontal overflow. |
@@ -109,7 +111,7 @@ npm install
 ```
 
 ```bash
-npm test                 # 196 backend tests (all 9 phases) in the GAS emulator
+npm test                 # 213 backend tests (all 10 phases) in the GAS emulator
 npm run dashboard        # live testing & performance audit dashboard → http://localhost:4173 (docs/TEST_DASHBOARD.md)
 ```
 

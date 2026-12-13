@@ -5,22 +5,37 @@
 /* ---------------- users ---------------- */
 App.register('users', {
   title: 'Pengurusan Pengguna', perm: 'admin.users',
-  async render(el) {
+  async render(el, { query }) {
     const [users, rolesRes, ms] = await Promise.all([App.api('users.list'), App.api('roles.list'), App.master(true)]);
     const roles = rolesRes.roles;
+    const pending = users.filter((u) => u.status === 'PENDING');
     el.innerHTML = html`<div class="page-head"><div><h1>Pengurusan Pengguna</h1><p>${users.length} pengguna • ${users.filter((u) => u.status === 'ACTIVE').length} aktif</p></div>
       <div class="page-actions"><button class="btn" id="imp">${UI.icon('upload')} Import CSV</button><button class="btn" id="csv">${UI.icon('file-spreadsheet')} Eksport</button><button class="btn btn-primary" id="add">${UI.icon('user-plus')} Tambah Pengguna</button></div></div>
       <div class="card"><div class="card-body"><div class="filters"><div class="field"><label>Peranan</label><select class="select" id="fr">${UI.options(roles, 'roleId', 'name', '', 'Semua peranan')}</select></div>
-      <div class="field"><label>Status</label><select class="select" id="fs"><option value="">Semua</option><option value="ACTIVE">Aktif</option><option value="INACTIVE">Tidak aktif</option></select></div></div></div><div id="tbl"></div></div>`;
+      <div class="field"><label>Status</label><select class="select" id="fs"><option value="">Semua</option><option value="ACTIVE">Aktif</option><option value="INACTIVE">Tidak aktif</option><option value="PENDING">Menunggu kelulusan</option></select></div></div></div><div id="tbl"></div></div>`;
+    if (pending.length) {
+      const box = document.createElement('div');
+      box.className = 'card'; box.id = 'pending-reg'; box.style.marginBottom = '16px';
+      box.innerHTML = html`<div class="card-head"><h2>${UI.icon('user-check')} Pendaftaran Menunggu Kelulusan (${pending.length})</h2></div><div class="card-body stack" style="gap:10px">${pending.map((u) => html`<div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px" data-pending="${u.userId}"><div><b>${u.name}</b> <span class="small muted">${u.email}</span><div class="small muted">${u.departmentName || '-'} • ${u.panelName || '-'} • Daftar ${D.showDT(u.createdAt)}</div></div><div class="row" style="gap:8px"><button class="btn btn-sm" data-reject="${u.userId}">${UI.icon('x')} Tolak</button><button class="btn btn-sm btn-primary" data-approve="${u.userId}">${UI.icon('check')} Luluskan</button></div></div>`)}</div>`;
+      el.querySelector('.page-head').after(box);
+      const act = (id, status, label) => UI.busy(box.querySelector(`[data-${status === 'ACTIVE' ? 'approve' : 'reject'}="${id}"]`), async () => {
+        const u = pending.find((x) => x.userId === id);
+        if (status !== 'ACTIVE' && !(await UI.confirm({ title: 'Tolak pendaftaran', message: `Tolak pendaftaran ${u.name}? Akaun akan ditandakan Tidak aktif (rekod tidak dipadam).`, confirmText: 'Tolak', danger: true }))) return;
+        try { await App.api('users.setStatus', { userId: id, status }); UI.toast(label, 'success'); App.route(); } catch (err) { UI.toast(err.message, 'error'); }
+      });
+      box.querySelectorAll('[data-approve]').forEach((b) => { b.onclick = () => act(b.dataset.approve, 'ACTIVE', 'Akaun diluluskan.'); });
+      box.querySelectorAll('[data-reject]').forEach((b) => { b.onclick = () => act(b.dataset.reject, 'INACTIVE', 'Pendaftaran ditolak.'); });
+    }
     const cols = [
       { key: 'name', label: 'Nama', render: (u) => html`<div class="row" style="gap:10px;flex-wrap:nowrap"><div class="avatar sm">${UI.initials(u.name)}</div><div><b>${u.name}</b><div class="small muted">${u.email}</div></div></div>` },
       { key: 'roleName', label: 'Peranan' }, { key: 'departmentName', label: 'Bidang / Panitia', render: (u) => html`${u.departmentName || '-'}<div class="small muted">${u.panelName}</div>` },
       { key: 'staffNo', label: 'No. Staf' }, { key: 'lastLoginAt', label: 'Log masuk terakhir', render: (u) => u.lastLoginAt ? D.showDT(u.lastLoginAt) : html`<span class="muted">Belum</span>` },
-      { key: 'status', label: 'Status', render: (u) => html`<span class="badge ${u.status === 'ACTIVE' ? 'b-green' : 'b-gray'}">${u.status === 'ACTIVE' ? 'Aktif' : 'Tidak aktif'}</span>` }
+      { key: 'status', label: 'Status', render: (u) => html`<span class="badge ${u.status === 'ACTIVE' ? 'b-green' : u.status === 'PENDING' ? 'b-amber' : 'b-gray'}">${u.status === 'ACTIVE' ? 'Aktif' : u.status === 'PENDING' ? 'Menunggu kelulusan' : 'Tidak aktif'}</span>` }
     ];
     const t = UI.table(el.querySelector('#tbl'), { rows: users, columns: cols, search: true, searchKeys: ['name', 'email', 'staffNo', 'roleName'], pageSize: 20, onRow: (u) => userDialog(u, roles, ms) });
     const filter = () => { const r = el.querySelector('#fr').value, s = el.querySelector('#fs').value; t.update(users.filter((u) => (!r || u.roleId === r) && (!s || u.status === s))); };
     el.querySelector('#fr').onchange = filter; el.querySelector('#fs').onchange = filter;
+    if (query && query.status) { el.querySelector('#fs').value = query.status; filter(); }
     el.querySelector('#add').onclick = () => userDialog(null, roles, ms);
     el.querySelector('#imp').onclick = () => importUsersDialog();
     el.querySelector('#csv').onclick = () => UI.downloadCsv([{ key: 'name', label: 'Nama' }, { key: 'email', label: 'E-mel' }, { key: 'roleName', label: 'Peranan' }, { key: 'staffNo', label: 'No. Staf' }, { key: 'departmentName', label: 'Bidang' }, { key: 'panelName', label: 'Panitia' }, { key: 'status', label: 'Status' }], t.filtered(), 'pengguna.csv');
@@ -34,7 +49,7 @@ function userDialog(u, roles, ms) {
     <div class="field"><label>Nama penuh <span class="req">*</span></label><input class="input" name="name" value="${u ? u.name : ''}" required maxlength="120"><span class="err">Wajib.</span></div>
     <div class="field"><label>E-mel <span class="req">*</span></label><input type="email" class="input" name="email" value="${u ? u.email : ''}" required><span class="err">E-mel tidak sah.</span><span class="hint">Untuk log masuk Google, gunakan e-mel akaun Google/DELIMa.</span></div>
     <div class="field"><label>Peranan <span class="req">*</span></label><select class="select" name="roleId" required ${me ? raw('disabled') : ''}>${UI.options(roles, 'roleId', 'name', u ? u.roleId : 'TEACHER')}</select>${me ? html`<span class="hint">Anda tidak boleh menukar peranan sendiri.</span>` : ''}</div>
-    <div class="field"><label>Status</label><select class="select" name="status" ${me ? raw('disabled') : ''}><option value="ACTIVE">Aktif</option><option value="INACTIVE" ${u && u.status === 'INACTIVE' ? raw('selected') : ''}>Tidak aktif</option></select></div>
+    <div class="field"><label>Status</label><select class="select" name="status" ${me ? raw('disabled') : ''}><option value="ACTIVE">Aktif</option><option value="INACTIVE" ${u && u.status === 'INACTIVE' ? raw('selected') : ''}>Tidak aktif</option>${u && u.status === 'PENDING' ? raw('<option value="PENDING" selected>Menunggu kelulusan</option>') : ''}</select></div>
     <div class="field"><label>No. telefon</label><input class="input" name="phone" value="${u ? u.phone : ''}" maxlength="30"></div>
     <div class="field"><label>${u ? 'Kata laluan baharu (pilihan)' : 'Kata laluan (pilihan)'}</label><input type="password" class="input" name="password" autocomplete="new-password" minlength="8"><span class="hint">Min. 8 aksara dengan huruf & nombor. Kosongkan jika guna log masuk Google sahaja.</span></div>
     <div class="field full"><label class="check"><input type="checkbox" name="isTeacher" ${!u || u.isTeacher ? raw('checked') : ''}> Pengguna ini ialah guru (mempunyai jadual waktu & RPH)</label></div>

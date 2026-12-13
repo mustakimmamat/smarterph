@@ -40,6 +40,110 @@ var Notify = {
     } catch (e) { console.error('Email failed: ' + e.message); }
   },
 
+  /** Web-app URL (for links in e-mails); empty when not deployed. */
+  appLink_: function () {
+    try { var url = ScriptApp.getService().getUrl(); return url ? '\n\nPautan sistem: ' + url : ''; } catch (e) { return ''; }
+  },
+
+  /**
+   * Sends e-mail directly to addresses (independent of notifications.emailEnabled).
+   * @return {{sent:number, failed:Array}} – never throws.
+   */
+  emailTo_: function (emails, subject, text, htmlBody) {
+    var out = { sent: 0, failed: [] };
+    (emails || []).forEach(function (to) {
+      try {
+        if (!Utils.isEmail(to)) { out.failed.push({ email: to, reason: 'E-mel tidak sah' }); return; }
+        if (MailApp.getRemainingDailyQuota() < 1) { out.failed.push({ email: to, reason: 'Kuota e-mel harian habis' }); return; }
+        MailApp.sendEmail({ to: to, subject: '[' + APP.NAME + '] ' + subject, body: text,
+          htmlBody: htmlBody || ('<p>' + Utils.nl2br(text) + '</p><p style="color:#64748b;font-size:12px">' + Utils.escapeHtml(Settings.get('school.name')) + ' – ' + APP.NAME + '</p>') });
+        out.sent++;
+      } catch (e) { out.failed.push({ email: to, reason: String(e.message || e) }); }
+    });
+    return out;
+  },
+
+  /**
+   * Teachers whose RPH for the current week (or the week of p.date) are not complete, and – unless
+   * p.dryRun – e-mails each of them the list of outstanding classes.
+   * "Not complete" = no RPH yet, still pending/draft, or returned for revision.
+   * ctx = null when run by the time-driven job (all active teachers); otherwise limited to the caller's scope.
+   * p.teacherIds (optional) restricts sending to the selected teachers.
+   */
+  weeklyIncomplete: function (p, ctx) {
+    p = p || {};
+    var date = Utils.isDate(p.date) ? p.date : Utils.today();
+    var week = Utils.weekRange(date, Settings.get('academic.weekStartDay'));
+    var scope = ctx ? Scope.teacherIds(ctx, { includeSelf: false }) : DB.all('TEACHERS', function (t) { return t.isActive !== false; }).map(function (t) { return t.teacherId; });
+    var teachers = Utils.indexBy(DB.all('TEACHERS'), 'teacherId');
+    var users = Utils.indexBy(DB.all('USERS'), 'userId');
+    var classes = Utils.indexBy(DB.all('CLASSES'), 'classId');
+    var subjects = Utils.indexBy(DB.all('SUBJECTS'), 'subjectId');
+    var LABEL = { NONE: 'Belum dicipta', PENDING: 'Belum diisi', DRAFT: 'Draf (belum dihantar)', REVISION_REQUIRED: 'Dipulangkan untuk pembetulan' };
+    var lastSent = {};
+    DB.all('AUDIT_LOGS', function (a) { return a.action === 'RPH_WEEKLY_EMAIL' && a.details && a.details.weekFrom === week.from; }).forEach(function (a) {
+      if (!lastSent[a.targetId] || a.timestamp > lastSent[a.targetId]) lastSent[a.targetId] = a.timestamp;
+    });
+    var slotMap = scope.length ? Compliance.slotsForTeachers(scope, week.from, week.to) : {};
+    var rows = [];
+    scope.forEach(function (tid) {
+      var t = teachers[tid], u = t && users[t.userId];
+      if (!u || u.status !== 'ACTIVE') return;
+      var slots = slotMap[tid] || [];
+      var open = slots.filter(function (x) { return LABEL[x.status]; });
+      if (!open.length) return;
+      rows.push({ teacherId: tid, userId: u.userId, name: u.name, email: u.email, hasEmail: Utils.isEmail(u.email),
+        expected: slots.length, done: slots.length - open.length, outstanding: open.length,
+        revision: open.filter(function (x) { return x.status === 'REVISION_REQUIRED'; }).length,
+        lastEmailedAt: lastSent[tid] || '',
+        items: open.map(function (x) {
+          return { date: x.date, day: x.day, startTime: x.startTime, endTime: x.endTime, status: x.status, statusLabel: LABEL[x.status],
+            className: classes[x.classId] ? classes[x.classId].name : '', subjectName: subjects[x.subjectId] ? subjects[x.subjectId].name : '' };
+        }) });
+    });
+    rows.sort(function (a, b) { return b.outstanding - a.outstanding || a.name.localeCompare(b.name); });
+    var result = { week: week, rows: rows, quota: null, sent: 0, failed: [], dryRun: !!p.dryRun };
+    try { result.quota = MailApp.getRemainingDailyQuota(); } catch (e) { result.quota = null; }
+    if (p.dryRun) return result;
+
+    var pick = Array.isArray(p.teacherIds) && p.teacherIds.length ? p.teacherIds : null;
+    var targets = rows.filter(function (r) { return !pick || pick.indexOf(r.teacherId) > -1; });
+    if (ctx && !targets.length) throw new AppError('Tiada guru dipilih untuk dihantar e-mel.', 'VALIDATION');
+    var school = Settings.get('school.name');
+    var range = Utils.displayDate(week.from) + ' – ' + Utils.displayDate(week.to);
+    var link = Notify.appLink_();
+    targets.forEach(function (r) {
+      var lines = r.items.map(function (i) { return '• ' + i.day + ' ' + Utils.displayDate(i.date) + ', ' + i.startTime + '–' + i.endTime + ' – ' + (i.subjectName || '-') + ' (' + (i.className || '-') + '): ' + i.statusLabel; });
+      var text = 'Salam ' + r.name + ',\n\nRekod sistem menunjukkan ' + r.outstanding + ' daripada ' + r.expected + ' RPH anda bagi minggu ' + range + ' belum lengkap:\n\n' +
+        lines.join('\n') + '\n\nSila lengkapkan dan hantar RPH tersebut dalam sistem.' + link + '\n\n' + school + ' – ' + APP.NAME + '\n(E-mel ini dijana secara automatik.)';
+      var htmlBody = '<p>Salam ' + Utils.escapeHtml(r.name) + ',</p><p>Rekod sistem menunjukkan <b>' + r.outstanding + '</b> daripada ' + r.expected + ' RPH anda bagi minggu <b>' + range + '</b> belum lengkap:</p>' +
+        '<table style="border-collapse:collapse;font-size:13px"><tr style="background:#f1f5f9"><th style="padding:6px 10px;text-align:left">Hari / Tarikh</th><th style="padding:6px 10px;text-align:left">Masa</th><th style="padding:6px 10px;text-align:left">Subjek</th><th style="padding:6px 10px;text-align:left">Kelas</th><th style="padding:6px 10px;text-align:left">Status</th></tr>' +
+        r.items.map(function (i) { return '<tr><td style="padding:6px 10px;border-top:1px solid #e2e8f0">' + Utils.escapeHtml(i.day + ', ' + Utils.displayDate(i.date)) + '</td><td style="padding:6px 10px;border-top:1px solid #e2e8f0">' + Utils.escapeHtml(i.startTime + '–' + i.endTime) + '</td><td style="padding:6px 10px;border-top:1px solid #e2e8f0">' + Utils.escapeHtml(i.subjectName || '-') + '</td><td style="padding:6px 10px;border-top:1px solid #e2e8f0">' + Utils.escapeHtml(i.className || '-') + '</td><td style="padding:6px 10px;border-top:1px solid #e2e8f0">' + Utils.escapeHtml(i.statusLabel) + '</td></tr>'; }).join('') +
+        '</table><p>Sila lengkapkan dan hantar RPH tersebut dalam sistem.</p>' + (link ? '<p>' + Utils.nl2br(link.trim()) + '</p>' : '') +
+        '<p style="color:#64748b;font-size:12px">' + Utils.escapeHtml(school) + ' – ' + APP.NAME + ' (e-mel automatik)</p>';
+      var res = r.hasEmail ? Notify.emailTo_([r.email], 'RPH minggu ' + range + ' belum lengkap', text, htmlBody) : { sent: 0, failed: [{ email: r.email, reason: 'E-mel tidak sah' }] };
+      if (res.sent) {
+        result.sent++;
+        Audit.log(ctx, 'RPH_WEEKLY_EMAIL', 'TEACHERS', r.teacherId, { weekFrom: week.from, outstanding: r.outstanding, email: r.email, by: ctx ? 'MANUAL' : 'SCHEDULED' });
+      } else {
+        result.failed.push({ teacherId: r.teacherId, name: r.name, reason: res.failed[0] ? res.failed[0].reason : 'Gagal' });
+      }
+      Notify.sendMany([r.userId], 'REMINDER', 'RPH minggu ini belum lengkap', r.outstanding + ' RPH bagi minggu ' + range + ' belum lengkap. Sila lengkapkan dan hantar.', '#/rph');
+    });
+    result.targets = targets.length;
+    try { result.quota = MailApp.getRemainingDailyQuota(); } catch (e) { /* ignore */ }
+    return result;
+  },
+
+  /** Time-driven job (weekly) – only when notifications.weeklyEmailEnabled = true. */
+  weeklyIncompleteJob: function () {
+    if (!Settings.get('notifications.weeklyEmailEnabled')) return 'disabled';
+    var w = Utils.weekRange(Utils.today(), Settings.get('academic.weekStartDay'));
+    if (!Calendar.teachingDays(w.from, w.to).length) return 'no teaching days';
+    var r = Notify.weeklyIncomplete({ dryRun: false }, null);
+    return 'sent ' + r.sent + ', failed ' + r.failed.length;
+  },
+
   list: function (p, ctx) {
     var rows = DB.all('NOTIFICATIONS', function (n) { return n.userId === ctx.user.userId; });
     rows.sort(function (a, b) { return a.createdAt < b.createdAt ? 1 : -1; });

@@ -228,6 +228,83 @@ async function visit(page, errors, route, label) {
       await sctx.close();
     }
 
+    /* ---------- workflow: teacher self-registration → admin approval → login ---------- */
+    console.log('\n[workflow] self-registration + approval');
+    {
+      const rc = await browser.newContext({ viewport: { width: 1366, height: 860 } });
+      const rp = await rc.newPage();
+      const rerr = [];
+      rp.on('pageerror', (e) => rerr.push(e.message));
+      await rp.goto(BASE);
+      await rp.waitForSelector('#li-email', { timeout: 15000 });
+      const link = await rp.waitForSelector('#reg-link-wrap:not(.hidden) #reg-link', { timeout: 10000 }).catch(() => null);
+      if (!link) fail('login page shows "Daftar akaun"', 'link not visible');
+      else {
+        ok('login page shows "Daftar akaun"');
+        await link.click();
+        await rp.waitForSelector('#form-register');
+        await rp.waitForFunction(() => document.querySelectorAll('#rg-dep option').length > 1, null, { timeout: 10000 }).catch(() => {});
+        const email = `ui-${Date.now()}@demo.sekolah.my`;
+        await rp.fill('#rg-name', 'Cikgu Ujian UI'); await rp.fill('#rg-email', email);
+        await rp.selectOption('#rg-dep', { index: 1 }).catch(() => {});
+        await rp.fill('#rg-pass', 'Ujian1234'); await rp.fill('#rg-pass2', 'Lain1234');
+        await rp.click('#form-register button[type=submit]');
+        (await rp.$('#rg-pass2')) && (await rp.$eval('#rg-pass2', (e) => e.closest('.field').classList.contains('invalid'))) ? ok('password mismatch caught on the form') : fail('password mismatch caught', 'not flagged');
+        await rp.fill('#rg-pass2', 'Ujian1234');
+        await rp.click('#form-register button[type=submit]');
+        const msg = await rp.waitForSelector('#register-ok:not(.hidden)', { timeout: 10000 }).then((e) => e.innerText()).catch(() => '');
+        /diluluskan|kelulusan/.test(msg) ? ok('registration submitted (awaiting approval)') : fail('registration submitted', 'no success message: ' + msg);
+        await rp.screenshot({ path: path.join(SHOTS, 'register-desktop.png') });
+        await rp.click('#back-login');
+        await rp.fill('#li-email', email); await rp.fill('#li-pass', 'Ujian1234');
+        await rp.click('#form-login button[type=submit]');
+        const err = await rp.waitForSelector('#login-error:not(.hidden)', { timeout: 10000 }).then((e) => e.innerText()).catch(() => '');
+        /kelulusan/.test(err) ? ok('pending account cannot log in') : fail('pending account cannot log in', err || 'no error shown');
+        // admin approves
+        await login(page, ACCOUNTS.admin);
+        (await page.$('#btn-notif')) ? fail('notification bell removed', 'still in topbar') : ok('notification bell removed from topbar');
+        await page.evaluate(() => { location.hash = '#/users'; }); await waitIdle(page);
+        const approve = await page.$(`#pending-reg [data-pending] [data-approve]`);
+        if (!approve) fail('pending registration listed for admin', 'no pending card');
+        else {
+          ok('pending registration listed for admin');
+          await page.screenshot({ path: path.join(SHOTS, 'users-pending-desktop.png') });
+          const row = await page.$$eval('#pending-reg [data-pending]', (els, em) => { const r = els.find((x) => x.innerText.includes(em)); return r ? r.dataset.pending : null; }, email);
+          await page.click(`[data-approve="${row}"]`);
+          await page.waitForTimeout(1200); await waitIdle(page);
+          await rp.fill('#li-email', email); await rp.fill('#li-pass', 'Ujian1234');
+          await rp.click('#form-login button[type=submit]');
+          const inApp = await rp.waitForSelector('#nav a', { timeout: 15000 }).then(() => true).catch(() => false);
+          inApp ? ok('approved teacher can log in') : fail('approved teacher can log in', 'did not reach the app');
+        }
+      }
+      if (rerr.length) fail('registration page errors', rerr.join(' | '));
+      await rc.close();
+    }
+
+    /* ---------- workflow: e-mail teachers with incomplete RPH this week ---------- */
+    console.log('\n[workflow] kp: e-mail teachers with incomplete RPH');
+    {
+      await login(page, ACCOUNTS.kp);
+      errors.length = 0;
+      await page.evaluate(() => { location.hash = '#/monitoring'; }); await waitIdle(page);
+      await page.click('#mail-incomplete');
+      await page.waitForFunction(() => { const b = document.querySelector('#ie-body'); return b && !b.querySelector('.skeleton,.spinner') && b.innerText.length > 20; }, null, { timeout: 15000 }).catch(() => {});
+      const txt = await page.$eval('#ie-body', (e) => e.innerText).catch(() => '');
+      const n = await page.$$eval('.ie-t:checked', (e) => e.length).catch(() => 0);
+      if (/telah melengkapkan RPH/.test(txt)) ok('preview: everyone complete (nothing to send)');
+      else if (!n) fail('incomplete-RPH preview', 'no teachers listed: ' + txt.slice(0, 120));
+      else {
+        ok(`preview lists ${n} teacher(s) with incomplete RPH`);
+        await page.waitForTimeout(500); await page.screenshot({ path: path.join(SHOTS, 'email-incomplete-desktop.png') });
+        await page.click('.modal [data-send]');
+        await page.waitForSelector('.modal [data-ok]'); await page.click('.modal:last-of-type [data-ok]');
+        const toast = await page.waitForSelector('.toast', { timeout: 10000 }).then((e) => e.innerText()).catch(() => '');
+        /e-mel peringatan dihantar/.test(toast) ? ok('e-mails sent: ' + toast.trim()) : fail('e-mails sent', toast || 'no toast');
+      }
+      if (errors.length) fail('monitoring e-mail errors', errors.join(' | '));
+    }
+
     /* ---------- responsive screenshots ---------- */
     console.log('\n[responsive] screenshots');
     const sizes = { desktop: { width: 1440, height: 900 }, tablet: { width: 820, height: 1180 }, mobile: { width: 390, height: 844 } };

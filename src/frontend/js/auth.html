@@ -16,9 +16,16 @@ const Auth = {
     app.innerHTML = document.getElementById('tpl-auth').innerHTML;
     if (Auth.info) app.querySelector('[data-school]').textContent = Auth.info.schoolName;
     const card = document.getElementById('auth-card');
-    card.innerHTML = document.getElementById(which === 'setup' ? 'tpl-setup' : 'tpl-login').innerHTML;
+    card.innerHTML = document.getElementById(which === 'setup' ? 'tpl-setup' : which === 'register' ? 'tpl-register' : 'tpl-login').innerHTML;
     App.icons(app);
     if (which === 'setup') return Auth.bindSetup(card);
+    if (which === 'register') return Auth.bindRegister(card);
+    Auth.regOptions().then((o) => {
+      const w = card.querySelector('#reg-link-wrap');
+      if (!w || !o.enabled) return;
+      w.classList.remove('hidden');
+      card.querySelector('#reg-link').onclick = (e) => { e.preventDefault(); Auth.showLogin('register'); };
+    });
     if (Auth.info && Auth.info.googleEmail) card.querySelector('[data-gmail]').textContent = '(' + Auth.info.googleEmail + ')';
     card.querySelector('#btn-google').onclick = (e) => UI.busy(e.currentTarget, async () => {
       try { await App.enter(await App.api('auth.google', {}, { noRedirect: true })); }
@@ -49,6 +56,45 @@ const Auth = {
           await App.enter(await App.api('auth.login', { email: data.email, password: data.password }, { noRedirect: true }));
           App.go('users');
         } catch (err) { Auth.showError(card, '#setup-error', err.message); }
+      });
+    };
+  },
+
+  async regOptions() {
+    if (!Auth.regOpts) { try { Auth.regOpts = await App.api('auth.registerOptions', {}, { noRedirect: true, noRetry: true }); } catch (e) { return { enabled: false }; } }
+    return Auth.regOpts;
+  },
+
+  async bindRegister(card) {
+    const o = await Auth.regOptions();
+    card.querySelector('#back-login').onclick = (e) => { e.preventDefault(); Auth.showLogin('login'); };
+    const form = card.querySelector('#form-register');
+    if (!o.enabled) { form.innerHTML = '<div class="alert alert-warning">Pendaftaran sendiri tidak dibuka. Hubungi pentadbir sistem.</div>'; return; }
+    if (o.approval) card.querySelector('#reg-intro').textContent = 'Isi maklumat di bawah. Akaun akan diaktifkan selepas diluluskan oleh pentadbir sistem.';
+    if (o.domains.length) card.querySelector('#rg-domains').textContent = 'Hanya e-mel ' + o.domains.map((d) => '@' + d).join(', ') + ' diterima.';
+    const opt = (rows, id) => '<option value="">-</option>' + rows.map((r) => `<option value="${esc(r[id])}">${esc(r.name)}</option>`).join('');
+    const dep = card.querySelector('#rg-dep'), pnl = card.querySelector('#rg-pnl');
+    dep.innerHTML = opt(o.departments, 'departmentId');
+    const fillPanels = () => { pnl.innerHTML = opt(o.panels.filter((x) => !dep.value || !x.departmentId || x.departmentId === dep.value), 'panelId'); };
+    fillPanels(); dep.onchange = fillPanels;
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const d = UI.formData(form);
+      const pwField = form.querySelector('[name=password]').closest('.field'), pw2Field = form.querySelector('[name=confirmPassword]').closest('.field');
+      const ok = UI.validate(form);
+      const strong = d.password.length >= 8 && /[A-Za-z]/.test(d.password) && /\d/.test(d.password);
+      pwField.classList.toggle('invalid', !strong);
+      pw2Field.classList.toggle('invalid', d.password !== d.confirmPassword);
+      if (!ok || !strong || d.password !== d.confirmPassword) return;
+      card.querySelector('#register-error').classList.add('hidden');
+      UI.busy(form.querySelector('[type=submit]'), async () => {
+        try {
+          const r = await App.api('auth.register', d, { noRedirect: true, noRetry: true });
+          form.querySelectorAll('input,select,button').forEach((x) => { x.disabled = true; });
+          const okEl = card.querySelector('#register-ok'); okEl.textContent = r.message; okEl.classList.remove('hidden');
+          UI.toast(r.message, 'success');
+          if (r.status === 'ACTIVE') setTimeout(() => Auth.showLogin('login'), 1500);
+        } catch (err) { Auth.showError(card, '#register-error', err.message); }
       });
     };
   },

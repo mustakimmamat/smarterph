@@ -338,7 +338,6 @@ const App = (() => {
           <header class="topbar">
             <button class="icon-btn menu-toggle" id="menu-toggle" aria-label="Menu">${UI.icon('menu')}</button>
             <div class="title" id="page-title"></div>
-            <button class="icon-btn" id="btn-notif" aria-label="Notifikasi">${UI.icon('bell')}<span class="dot hidden" id="notif-dot"><span class="badge-count" id="notif-count">0</span></span></button>
             <div class="user-chip" id="user-chip" title="Profil"><div class="avatar">${UI.initials(u.name)}</div><div class="meta"><b>${u.name}</b><span>${u.roleName}</span></div></div>
             <button class="icon-btn" id="btn-logout" title="Log keluar" aria-label="Log keluar">${UI.icon('log-out')}</button>
           </header>
@@ -354,7 +353,6 @@ const App = (() => {
     });
     document.getElementById('menu-toggle').onclick = () => document.body.classList.toggle('nav-open');
     document.getElementById('backdrop').onclick = () => document.body.classList.remove('nav-open');
-    document.getElementById('btn-notif').onclick = () => go('notifications');
     document.getElementById('user-chip').onclick = () => go('profile');
     document.getElementById('btn-logout').onclick = async () => { if (await UI.confirm({ title: 'Log keluar', message: 'Anda pasti mahu log keluar?', confirmText: 'Log keluar' })) Auth.logout(); };
     icons();

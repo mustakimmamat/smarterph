@@ -67,6 +67,11 @@ function dailyReminderJob() {
   try { return Notify.dailyReminders(); } catch (e) { console.error('dailyReminderJob: ' + e.message); }
 }
 
+/** Weekly e-mail to teachers whose RPH for the current week are incomplete (notifications.weeklyEmailEnabled). */
+function weeklyIncompleteEmailJob() {
+  try { return Notify.weeklyIncompleteJob(); } catch (e) { console.error('weeklyIncompleteEmailJob: ' + e.message); }
+}
+
 function weeklyBackupJob() {
   try {
     if (!Settings.get('backup.enabled')) return 'disabled';
