@@ -119,6 +119,12 @@ async function visit(page, errors, route, label) {
         await page.waitForTimeout(800);
         const filled = await page.$eval('form [name=objectives]', (e) => e.value.length);
         filled > 10 ? ok('AI suggestions applied to editor') : fail('AI suggestions applied', 'objectives empty');
+        // The simulated AI leaves the curriculum standards empty (they come from the DSKP, not from AI) and the
+        // demo RPH of the current week may not have them: fill the required standards like a teacher would.
+        for (const [name, val] of [['contentStandard', '2.1 Daya'], ['learningStandard', '2.1.1 Menerangkan daya']]) {
+          const el = await page.$(`form [name=${name}]`);
+          if (el && !(await el.inputValue()).trim()) await el.fill(val);
+        }
         const submit = await page.$('#btn-submit');
         if (submit) {
           await submit.click();

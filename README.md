@@ -110,6 +110,7 @@ npm install
 
 ```bash
 npm test                 # 196 backend tests (all 9 phases) in the GAS emulator
+npm run dashboard        # live testing & performance audit dashboard → http://localhost:4173 (docs/TEST_DASHBOARD.md)
 ```
 
 ```bash

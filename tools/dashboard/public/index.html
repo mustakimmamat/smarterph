@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Testing &amp; Performance Audit – SMART eRPH AI</title>
+<link rel="stylesheet" href="/app.css">
+<script>try { const t = localStorage.getItem('dash-theme'); if (t) document.documentElement.dataset.theme = t; else if (matchMedia('(prefers-color-scheme: dark)').matches) document.documentElement.dataset.theme = 'dark'; } catch (e) {}</script>
+</head>
+<body>
+<div class="shell">
+  <aside class="side" id="side">
+    <div class="brand"><div class="logo">QA</div><div><b>Audit Console</b><span>SMART eRPH AI</span></div></div>
+    <nav id="nav">
+      <a data-view="overview" class="active"><i data-lucide="layout-dashboard"></i><span>Overview</span></a>
+      <a data-view="live"><i data-lucide="activity"></i><span>Live monitor</span></a>
+      <a data-view="performance"><i data-lucide="gauge"></i><span>Performance</span></a>
+      <a data-view="results"><i data-lucide="table-2"></i><span>Test results</span></a>
+      <a data-view="health"><i data-lucide="heart-pulse"></i><span>System health</span></a>
+      <a data-view="bugs"><i data-lucide="bug"></i><span>Issues</span><em id="nav-bugs" class="pill hidden"></em></a>
+      <a data-view="runs"><i data-lucide="history"></i><span>Run history</span></a>
+    </nav>
+    <div class="side-foot">
+      <div class="conn" id="conn"><span class="dot grey"></span><span id="conn-text">Connecting…</span></div>
+      <div class="small muted" id="last-update">Last update: –</div>
+      <div class="small muted env">Target: local Apps Script emulator, demo data, simulated AI</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="top">
+      <button class="icon-btn only-narrow" id="menu" aria-label="Menu"><i data-lucide="menu"></i></button>
+      <div class="top-title"><h1 id="view-title">Overview</h1><div class="run-line"><span id="mode-badge" class="badge grey">No run</span><select id="run-select" aria-label="Run"></select></div></div>
+      <div class="controls" id="controls">
+        <button class="btn primary" id="c-start" data-help="Run all phases"><i data-lucide="play"></i><span>Start Testing</span></button>
+        <button class="btn" id="c-pause"><i data-lucide="pause"></i><span>Pause</span></button>
+        <button class="btn" id="c-resume"><i data-lucide="play-circle"></i><span>Resume</span></button>
+        <button class="btn danger" id="c-stop"><i data-lucide="square"></i><span>Stop</span></button>
+        <button class="btn" id="c-selected"><i data-lucide="list-checks"></i><span>Run Selected</span> <em id="sel-count" class="pill hidden">0</em></button>
+        <button class="btn" id="c-failed"><i data-lucide="rotate-ccw"></i><span>Run Failed Again</span></button>
+        <button class="icon-btn" id="c-refresh" title="Refresh dashboard" aria-label="Refresh dashboard"><i data-lucide="refresh-cw"></i></button>
+        <button class="icon-btn" id="c-report" title="Export audit report (PDF)" aria-label="Export audit report"><i data-lucide="file-down"></i></button>
+        <button class="icon-btn" id="theme" title="Dark / light mode" aria-label="Toggle dark mode"><i data-lucide="moon"></i></button>
+      </div>
+    </header>
+    <div id="banner" class="banner hidden"></div>
+    <div class="content" id="content">
+      <section data-v="overview" class="view active"></section>
+      <section data-v="live" class="view"></section>
+      <section data-v="performance" class="view"></section>
+      <section data-v="results" class="view"></section>
+      <section data-v="health" class="view"></section>
+      <section data-v="bugs" class="view"></section>
+      <section data-v="runs" class="view"></section>
+    </div>
+  </main>
+</div>
+<div id="modal" class="modal hidden" role="dialog" aria-modal="true"><div class="modal-box"><button class="icon-btn modal-x" data-close aria-label="Close"><i data-lucide="x"></i></button><div id="modal-body"></div></div></div>
+<div id="toasts" class="toasts"></div>
+<script src="/vendor/chart.js"></script>
+<script src="/vendor/lucide.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
